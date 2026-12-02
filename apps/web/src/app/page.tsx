@@ -13,6 +13,7 @@ import HomeShared from "../components/home/HomeShared";
 import LoggedOutCta from "../components/auth/LoggedOutCta";
 import HomeTournamentPreview from "../components/home/HomeTournamentPreview";
 import PlayerStatsStrip from "../components/home/PlayerStatsStrip";
+import { Penalty444Icon } from "../components/icons/games";
 import FeaturedLiveMatches from "../components/live/FeaturedLiveMatches";
 import GlobalActivityFeed from "../components/live/GlobalActivityFeed";
 import LiveMatchPreview from "../components/live/LiveMatchPreview";
@@ -111,7 +112,6 @@ const COMING_SOON_GAMES: GameCardData[] = [
     subtitle: "Strategy · Classic",
     status: "coming-soon",
     href: "",
-    icon: "♟",
     comingSoon: true,
   },
   {
@@ -120,7 +120,6 @@ const COMING_SOON_GAMES: GameCardData[] = [
     subtitle: "Strategy · Board",
     status: "coming-soon",
     href: "",
-    icon: "🪙",
     comingSoon: true,
   },
   {
@@ -129,7 +128,6 @@ const COMING_SOON_GAMES: GameCardData[] = [
     subtitle: "Puzzle · Arcade",
     status: "coming-soon",
     href: "",
-    icon: "💥",
     comingSoon: true,
   },
   {
@@ -138,7 +136,6 @@ const COMING_SOON_GAMES: GameCardData[] = [
     subtitle: "Cards · Strategy",
     status: "coming-soon",
     href: "",
-    icon: "🃏",
     comingSoon: true,
   },
 ];
@@ -407,7 +404,9 @@ export default function HomePage() {
                 Football · Left · Centre · Right · Sudden Death rules
               </p>
             </div>
-            <span className="hidden text-6xl sm:block" aria-hidden>⚽</span>
+            <span className="hidden shrink-0 sm:block" aria-hidden>
+              <Penalty444Icon size={64} decorative priority />
+            </span>
           </div>
 
           <div className="mt-4 flex flex-wrap items-center gap-2">

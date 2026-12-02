@@ -21,7 +21,6 @@ const FEATURED_GAMES: GameCardData[] = [
     status: "live",
     featured: true,
     href: "/lobby",
-    icon: "⚽",
   },
   {
     id: "chess444",
@@ -29,7 +28,6 @@ const FEATURED_GAMES: GameCardData[] = [
     subtitle: "Strategy · Classic",
     status: "coming-soon",
     href: "",
-    icon: "♟",
     comingSoon: true,
   },
   {
@@ -38,7 +36,6 @@ const FEATURED_GAMES: GameCardData[] = [
     subtitle: "Strategy · Board",
     status: "coming-soon",
     href: "",
-    icon: "🪙",
     comingSoon: true,
   },
   {
@@ -47,7 +44,6 @@ const FEATURED_GAMES: GameCardData[] = [
     subtitle: "Puzzle · Arcade",
     status: "coming-soon",
     href: "",
-    icon: "💥",
     comingSoon: true,
   },
   {
@@ -56,7 +52,6 @@ const FEATURED_GAMES: GameCardData[] = [
     subtitle: "Cards · Strategy",
     status: "coming-soon",
     href: "",
-    icon: "🃏",
     comingSoon: true,
   },
 ];

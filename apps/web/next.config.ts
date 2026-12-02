@@ -187,6 +187,11 @@ const nextConfig: NextConfig = {
   turbopack: {
     root: webAppRoot,
   },
+  // Allow higher-fidelity optimized variants for approved 3D PNG icons
+  // (ArenaRasterIcon uses quality={90}). Next.js 16 defaults to [75] only.
+  images: {
+    qualities: [75, 90],
+  },
   async headers() {
     const isProd = process.env.NODE_ENV === "production";
     const headers = isProd ? PRODUCTION_HEADERS : COMMON_HEADERS;
