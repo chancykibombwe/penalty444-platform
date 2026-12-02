@@ -1,6 +1,7 @@
 "use client";
 
 import Link from "next/link";
+import { GameCatalogIcon } from "../icons/games";
 import HexIconFrame from "../ui/HexIconFrame";
 
 export type GameCardStatus = "live" | "coming-soon";
@@ -15,8 +16,6 @@ export type GameCardData = {
   featured?: boolean;
   /** Route to navigate to when tapped. */
   href: string;
-  /** Inline icon — emoji is fine. */
-  icon: string;
   /** Optional disabled flag (games we haven't shipped). */
   comingSoon?: boolean;
 };
@@ -35,6 +34,9 @@ const STATUS_DOT: Record<GameCardStatus, string> = {
   live: "bg-[#3B9EFF] shadow-[0_0_8px_rgba(59,158,255,0.8)]",
   "coming-soon": "bg-zinc-400",
 };
+
+/** Icon CSS px inside HexIconFrame `sm` (32×32) — leaves room for 3D neon glow. */
+const CATALOG_ICON_SIZE = 22;
 
 type Props = { game: GameCardData };
 
@@ -59,7 +61,12 @@ export default function GameCard({ game }: Props) {
 
       <div className="relative flex items-start justify-between gap-2">
         <HexIconFrame tone={game.featured ? "primary" : "muted"} size="sm">
-          {game.icon}
+          {/* Decorative: visible title + Link aria-label supply the name. */}
+          <GameCatalogIcon
+            id={game.id}
+            size={CATALOG_ICON_SIZE}
+            decorative
+          />
         </HexIconFrame>
         <div className="flex flex-col items-end gap-1">
           <span
