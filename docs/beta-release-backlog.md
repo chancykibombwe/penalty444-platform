@@ -180,16 +180,21 @@ Both halves are small; the filter alone fixes the symptom, the cleanup fixes the
 
 `fetchLobbyMessages` (`apps/web/src/lib/chat/lobbyChat.ts:64`) documents a contract it does
 not keep — "Never throws — returns a friendly error result for the panel to render" — but has
-**no `try`/`catch`**. Three unguarded await sites, the first of which throws even on a
-*successful* call that returns a null payload:
+**no `try`/`catch`** around its awaits.
 
-```ts
-const { data: { session } } = await supabase.auth.getSession();   // destructures data.session
-```
+In `@supabase/auth-js` 2.x, `getSession()` has no `try`/`catch` of its own: it awaits
+`initializePromise` and `_acquireLock`, and `_acquireLock` wraps its body only in `finally`.
+`LockAcquireTimeoutError` extends `Error`, **not** `AuthError`, so the library's `isAuthError`
+conversion does not apply to it — it propagates and **rejects** `getSession()`. Lock
+contention across browser tabs makes that reachable in normal use.
 
-If `data` is `null`, this is an outright `TypeError: Cannot destructure property 'session' of
-… as it is null`. Lines 73 and 93 (`supabase.from(...)`) reject on genuine network/DNS/CORS
-failure rather than resolving with `{ error }`.
+> **Correction (recorded deliberately).** An earlier revision of this entry claimed the inline
+> `const { data: { session } } = ...` destructure threw a `TypeError` on null `data`. That is
+> not supported: the declared return type of `getSession()` always has an object `data`
+> (`{ session: Session }` or `{ session: null }`), so null `data` is not an observed path. The
+> rejection above is the real mechanism, and a rejection throws at the `await` before any
+> destructuring runs — so the **unguarded await** is the defect, not the destructure. The fix
+> (try/catch at both boundaries) is unchanged and still correct.
 
 The panel does not compensate — `loadMessages` (`LobbyChatPanel.tsx:52-64`) has no
 `try`/`catch`/`finally`, so a rejection skips `setLoading(false)` at line 63:
@@ -213,6 +218,13 @@ UPDATE/DELETE policy, grants match. No schema change is needed.
 **Suggested fix (smallest safe):** wrap both lib functions in `try`/`catch` returning the
 documented friendly-error result (honouring the existing contract), and use `try`/`finally`
 in the panel so `setLoading(false)` always runs. Error-state UI already exists (`loadError`).
+
+**Systemic note:** the same unguarded `getSession()` await pattern appears in **30 places**
+across `apps/web/src`, including `src/lib/auth/playerIdentity.ts:14` (the match-join identity
+path), `src/components/auth/RequireAuth.tsx:17` and `src/app/auth/login/page.tsx:40`. B-4
+fixes only the two chat call sites — the surface this blocker was raised for. The rest is
+recorded as a follow-up rather than fixed here, because a 30-site sweep is exactly the kind of
+wide-ranging change this audit was told not to make unreviewed. See §6.
 
 **Dependencies:** B-1.
 
@@ -337,3 +349,43 @@ was modified.
 **Still outstanding for the release checklist** (not yet executed): reconnect/completion/
 persistence runs and mobile QA against Staging Free Play via authorized browser QA — these
 need a live Staging session and are the remaining gap between this backlog and an RC sign-off.
+
+---
+
+## 6. Follow-up recorded, deliberately not fixed here
+
+### F-1 · Unguarded `getSession()` awaits across the web app
+
+`supabase.auth.getSession()` can reject (see B-4 for the mechanism). The same unguarded await
+pattern appears in **30 locations** in `apps/web/src`, found by sweeping for the inline
+destructure form:
+
+```
+src/lib/auth/playerIdentity.ts:14            ← match-join identity path
+src/components/auth/RequireAuth.tsx:17       ← auth gate
+src/app/auth/login/page.tsx:40               ← login
+src/components/layout/Navbar.tsx:128
+src/lib/admin/useIsAdmin.ts:33
+src/lib/feedback/betaFeedback.ts:80
+src/lib/economy/tournamentEntryClient.ts:28
+src/lib/tournament/useTournamentRealtime.ts:178
+src/components/matches/MatchHistoryList.tsx:77
+… and 21 more (admin, tournament, social, account, leaderboard surfaces)
+```
+
+`playerIdentity.ts` is the one worth attention for the Free Play beta: `MatchRoomPanel` gates
+its room join on `if (!identity) return;`, and identity comes from `getCurrentPlayerIdentity()`.
+A rejection there leaves `identity` null, so the player never joins the match room.
+
+**Why not fixed in this audit:** B-4's scope was the Arena Chat blocker. A 30-site sweep
+touching auth, admin, tournament and economy surfaces is a wide-ranging change that needs its
+own review and its own tests, and several of those call sites are outside the Free Play beta
+scope this release is limited to. Raising it as a separate, properly scoped piece of work is
+the right call rather than widening a blocker fix.
+
+**Suggested shape:** a single shared helper (the `readSessionUserId` + try/catch pattern B-4
+introduces) adopted call site by call site, highest-traffic first — `playerIdentity.ts`,
+`RequireAuth.tsx`, `Navbar.tsx` — each with its own test.
+
+**Severity:** S2 for `playerIdentity.ts` (Free Play match join); S3 for the rest (admin,
+tournament and economy surfaces are out of beta scope).
