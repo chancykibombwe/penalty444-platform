@@ -1,6 +1,17 @@
-# 444 ARENA / Penalty444 — Beta Release Backlog (RC-1)
+# 444 ARENA — Free Play Reliability Backlog (RC-1 workstream)
 
-**Scope:** Penalty444 Free Play web beta only. Wallet/economy stays off. No new games, no cosmetic expansion.
+**Programme context:** The contractual delivery target (12 January 2027) is the **complete
+444 Arena platform** — player-facing Penalty444 Unity 3D animations, Chess444 multiplayer,
+Draught444 multiplayer, real-money matches / wallet / mobile money, chat, accounts, security
+and administration. See epics **#243–#248** (tracks **6Q–6V**).
+
+**This document’s scope:** ONE reliability workstream under that programme — the evidence-backed
+**Penalty444 Free Play** defect backlog (blockers B-1…B-6, issues #233–#238) plus the CI foundation
+that gates Staging PRs. It does **not** redefine the whole release as Free Play-only.
+
+**Explicit non-claims:** Wallet/economy remain **off** and incomplete for live money; Chess444 and
+Draught444 remain Coming Soon (catalog/icons only); Unity player-facing real-match activation is
+**not** Production-ready. Those gaps are tracked on #243–#246, not closed by this backlog.
 
 **Audit base:** `feat/b6d3d-staging-preview` @ `13304130a87dc247d3bdd2467bdb0f59e24047bc`
 (merge of PR #232; 17 commits ahead of `master` @ `aa301ddb`, 0 behind — clean fast-forward relationship)
@@ -25,16 +36,17 @@ staging is actually sound. It is. Full CI-equivalent executed locally at the aud
 
 **Total: 706 tests passing, 0 failures, both builds green.**
 
-Consequence for release planning: the CI gap (B-1) is a **process/regression risk**, not a
-current breakage. Staging is releasable-quality at the build level; the blockers below are
-behavioural defects in the Free Play loop.
+Consequence for **this workstream**: the CI gap (B-1) is a **process/regression risk**, not a
+current breakage. Staging is build-green at the audit base; the blockers below are behavioural
+defects in the Penalty444 Free Play loop. Closing them improves multiplayer reliability but does
+**not** by itself complete the contractual multi-game, Unity, or real-money programme.
 
 ---
 
 ## 1. Prioritized blocker list
 
-Severity key — **S1** release-critical (blocks beta), **S2** should-fix before beta,
-**S3** deferrable past beta.
+Severity key — **S1** blocks Free Play reliability sign-off, **S2** should-fix before that
+sign-off, **S3** deferrable past this workstream (still may matter for full-platform 6V).
 
 ### B-1 · CI does not run on Staging PRs — S1 (process)
 
@@ -327,14 +339,25 @@ can land in parallel once B-1 is in.
 
 ---
 
-## 4. Release-critical vs deferrable
+## 4. Priority within this Free Play reliability workstream
 
-**Release-critical (block beta):** B-1, B-2, B-3.
-**Should-fix (strongly preferred before beta):** B-4, B-5, B-6.
-**Deferrable past beta:** nothing in this backlog — scope was held to the Free Play loop.
+**Block Free Play reliability sign-off:** B-1, B-2, B-3.
+**Should-fix before Free Play reliability sign-off:** B-4, B-5, B-6.
+**Deferrable past this workstream’s sign-off:** nothing in B-1…B-6 — this backlog was held to
+the Free Play loop on purpose.
 
-**Out of scope, deliberately untouched:** wallet/economy (stays off), tournaments, Unity
-cohort delivery, the other four games (must remain Coming Soon and non-interactive), lint debt.
+**Tracked elsewhere in the contractual programme (not complete; not claimed done here):**
+
+| Area | Status at audit base | Epic |
+| --- | --- | --- |
+| Chess444 multiplayer | Coming Soon / icons only — no playable modules | #243 (6Q) |
+| Draught444 multiplayer | Coming Soon / icons only — no playable modules | #244 (6R) |
+| Unity player-facing real-match 3D | Code gated default-off; prototype visuals; B6D3D not authorized | #245 (6S) |
+| Wallet / real-money / mobile money | Server ledger exists fail-closed; UI Coming Soon; no payment provider | #246 (6T) |
+| Rematch / chat / offers / mobile controls | Child issues #234–#238 under this workstream | #247 (6U) |
+| CI / security / full-contract release acceptance | B-1 / #233 starts the gate; Production cutover separate | #248 (6V) |
+
+Lint debt remains intentionally non-blocking for CI.
 
 ---
 
@@ -346,9 +369,10 @@ its documented placeholder env (`NEXT_PUBLIC_SUPABASE_URL=https://placeholder.su
 file:line at `13304130`. No production system was contacted during this audit; no source file
 was modified.
 
-**Still outstanding for the release checklist** (not yet executed): reconnect/completion/
+**Still outstanding for Free Play reliability sign-off** (not yet executed): reconnect/completion/
 persistence runs and mobile QA against Staging Free Play via authorized browser QA — these
-need a live Staging session and are the remaining gap between this backlog and an RC sign-off.
+need a live Staging session and are the remaining gap between this backlog and a Free Play
+reliability RC. Full-platform contractual acceptance remains under #248 (6V) after 6Q–6T land.
 
 ---
 
@@ -379,13 +403,14 @@ A rejection there leaves `identity` null, so the player never joins the match ro
 
 **Why not fixed in this audit:** B-4's scope was the Arena Chat blocker. A 30-site sweep
 touching auth, admin, tournament and economy surfaces is a wide-ranging change that needs its
-own review and its own tests, and several of those call sites are outside the Free Play beta
-scope this release is limited to. Raising it as a separate, properly scoped piece of work is
-the right call rather than widening a blocker fix.
+own review and its own tests, and several of those call sites sit outside this Free Play
+reliability workstream. Raising it as a separate, properly scoped piece of work is the right
+call rather than widening a blocker fix.
 
 **Suggested shape:** a single shared helper (the `readSessionUserId` + try/catch pattern B-4
 introduces) adopted call site by call site, highest-traffic first — `playerIdentity.ts`,
 `RequireAuth.tsx`, `Navbar.tsx` — each with its own test.
 
 **Severity:** S2 for `playerIdentity.ts` (Free Play match join); S3 for the rest (admin,
-tournament and economy surfaces are out of beta scope).
+tournament and economy surfaces — track under broader programme QA / #248, not as Free Play
+blockers in this document).
