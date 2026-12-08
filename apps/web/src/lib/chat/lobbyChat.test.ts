@@ -2,17 +2,27 @@
  * Beta audit B-4 (#236) — Arena Chat must not hang on "Loading chat…".
  *
  * The defect: `fetchLobbyMessages` documented "Never throws — returns a
- * friendly error result for the panel to render" but had no try/catch, and
- * read the session by destructuring the result inline:
+ * friendly error result for the panel to render" but had no try/catch
+ * around its awaits.
  *
- *     const { data: { session } } = await supabase.auth.getSession();
+ * In @supabase/auth-js 2.x, `getSession()` has no try/catch of its own —
+ * it awaits `initializePromise` and `_acquireLock`, whose body is wrapped
+ * only in `finally`. A `LockAcquireTimeoutError` (which extends `Error`,
+ * not `AuthError`, so the library's `isAuthError` conversion does not
+ * apply) propagates and REJECTS `getSession()`. Lock contention across
+ * tabs makes that reachable in normal use.
  *
- * That throws `TypeError: Cannot destructure property 'session' of … as it
- * is null` when `data` is null — which happens on some auth error paths
- * even though the promise resolved. The panel's `loadMessages` had no
- * try/catch either, so the throw skipped `setLoading(false)` and stranded
- * the panel on its spinner with no error message and no recovery: the 12s
- * poller simply re-entered the same throwing path.
+ * The panel's `loadMessages` had no try/catch either, so the rejection
+ * skipped `setLoading(false)` and stranded the panel on its spinner with
+ * no error message and no recovery: the 12s poller simply re-entered the
+ * same rejecting path.
+ *
+ * Correction: an earlier revision of this suite said the inline
+ * `data: { session }` destructure threw a TypeError on null `data`. The
+ * declared return type of `getSession()` always has an object `data`, so
+ * that was not an observed path. The rejection above is the real one; the
+ * shape tests below are defensive, and the ban on reintroducing the inline
+ * destructure stands on keeping session reading total, not on that claim.
  *
  * Two layers of coverage:
  *
@@ -42,9 +52,11 @@ test("reads the user id from a normal signed-in session", () => {
   );
 });
 
-test("null data does not throw — this is the exact bug shape", () => {
-  // `const { data: { session } } = ...` threw a TypeError here, escaped
-  // `fetchLobbyMessages`, and hung the panel forever.
+test("null data does not throw (defensive — not an observed path)", () => {
+  // The declared return type of getSession() always has an object `data`,
+  // so this is belt-and-braces: it keeps session reading total rather than
+  // fixing an observed failure. The observed failure is a rejection, which
+  // the try/catch in the lib handles.
   assert.doesNotThrow(() => readSessionUserId({ data: null }));
   assert.equal(readSessionUserId({ data: null }), null);
 });
@@ -138,16 +150,36 @@ test("neither lib function destructures the session result inline again", () => 
   );
 });
 
-test("the comment stripper actually removes the documented example", () => {
-  // Proves the test above is meaningful rather than accidentally passing:
-  // the banned construct IS present in the raw file (in prose) and is NOT
-  // present after stripping.
-  assert.match(
-    libSource,
+test("the comment stripper removes comments but keeps code", () => {
+  // Proves the ban above is meaningful rather than passing because the
+  // stripper eats everything. Uses a synthetic input so the test does not
+  // depend on how the lib's own comments happen to be worded.
+  const sample = [
+    "/**",
+    " *     const { data: { session } } = await supabase.auth.getSession();",
+    " */",
+    "// const { data: { session } } = legacy;",
+    "const viewerId = readSessionUserId(raw);",
+    'const url = "https://example.com/a//b";',
+  ].join("\n");
+
+  const stripped = stripComments(sample);
+
+  assert.doesNotMatch(
+    stripped,
     /data:\s*\{\s*session\s*\}/,
-    "expected the doc comment to quote the banned construct"
+    "stripper must remove the construct when it appears only in comments"
   );
-  assert.doesNotMatch(libCode, /data:\s*\{\s*session\s*\}/);
+  assert.match(
+    stripped,
+    /const viewerId = readSessionUserId\(raw\);/,
+    "stripper must keep real code"
+  );
+  assert.match(
+    stripped,
+    /https:\/\/example\.com\/a\/\/b/,
+    "stripper must not mangle a // inside a string literal"
+  );
 });
 
 test("both lib entry points contain a catch", () => {

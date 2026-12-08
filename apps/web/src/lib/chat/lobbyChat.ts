@@ -50,15 +50,25 @@ export type SendLobbyMessageResult =
  * Read the signed-in user id out of a `supabase.auth.getSession()` result
  * without trusting its shape (beta audit B-4, issue #236).
  *
- * The previous code destructured the result directly:
+ * The real defect was the *unguarded await*, not the destructure. In
+ * @supabase/auth-js 2.x, `getSession()` has no try/catch of its own: it
+ * awaits `initializePromise` and `_acquireLock`, and `_acquireLock` wraps
+ * its body only in `finally`. A `LockAcquireTimeoutError` — which extends
+ * `Error`, not `AuthError`, so the library's `isAuthError` conversion does
+ * not apply to it — therefore propagates and **rejects** `getSession()`.
+ * Lock contention across tabs makes that reachable in normal use.
  *
- *     const { data: { session } } = await supabase.auth.getSession();
+ * A rejection throws at the `await`, before any destructuring runs. It
+ * escaped `fetchLobbyMessages`, whose documented contract is that it never
+ * throws, and stranded the chat panel on its loading spinner forever. The
+ * try/catch in both exported functions is the fix for that.
  *
- * That throws `TypeError: Cannot destructure property 'session' of ... as
- * it is null` whenever `data` comes back null — which happens on some auth
- * error paths even though the promise itself resolved. The throw escaped
- * `fetchLobbyMessages`, whose documented contract is that it never throws,
- * and stranded the chat panel on its loading spinner forever.
+ * This helper is the smaller, complementary half: it keeps session reading
+ * total, so a shape the declared type does not promise cannot produce a
+ * second failure mode. Note the declared return type of `getSession()`
+ * always has an object `data` (`{ session: Session }` or
+ * `{ session: null }`), so `data` being null is defensive, not an observed
+ * path — an earlier revision of this comment claimed otherwise.
  *
  * Returns null for anonymous or unreadable sessions. Never throws.
  */
