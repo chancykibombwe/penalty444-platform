@@ -1,20 +1,26 @@
 name: CI
 
-# Foundation release guard: every PR into master (and pushes to master) must
-# pass a minimal set of safety checks before merge — the Unity presentation
-# contract tests, the web TypeScript check, the web production build, and the
-# realtime-server TypeScript/build check.
+# Foundation release guard: every PR into master or the Staging integration
+# branch (and pushes to either) must pass a minimal set of safety checks
+# before merge — the Unity presentation contract tests, the web TypeScript
+# check, the web production build, and the realtime-server TypeScript/build
+# check.
 #
 # Intentionally minimal: lint is NOT a required blocker in this phase (there is
 # pre-existing lint debt that must not block foundation lock). No secrets are
 # required — the web build does not depend on Supabase credentials at build
 # time (dynamic routes fall back to empty config), so CI runs on public config.
+#
+# Beta release audit (B-1 / issue #233): this workflow previously triggered on
+# `master` only, so every Staging integration PR — the branch beta work
+# actually lands on — merged with zero Actions verification. Staging is now
+# gated identically to master.
 
 on:
   pull_request:
-    branches: [master]
+    branches: [master, feat/b6d3d-staging-preview]
   push:
-    branches: [master]
+    branches: [master, feat/b6d3d-staging-preview]
 
 # Cancel superseded runs on the same ref to save CI minutes.
 concurrency:
@@ -76,6 +82,13 @@ jobs:
       # each Unity suite explicitly rather than one aggregate test command.
       - name: B6D3B PR-1 security and delivery tests
         run: npm run test:unity-security-delivery
+
+      # Beta release audit (B-1 / issue #233): `test:auth-recovery` was a
+      # registered npm script invoked by NO CI step on any branch, leaving
+      # password-recovery logic ungated everywhere. Registered here; no
+      # dependency change (tsx is already used by the suites above).
+      - name: Auth recovery tests
+        run: npm run test:auth-recovery
 
       - name: TypeScript check
         run: npx tsc --noEmit -p tsconfig.json

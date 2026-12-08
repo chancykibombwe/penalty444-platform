@@ -1,0 +1,339 @@
+# 444 ARENA / Penalty444 — Beta Release Backlog (RC-1)
+
+**Scope:** Penalty444 Free Play web beta only. Wallet/economy stays off. No new games, no cosmetic expansion.
+
+**Audit base:** `feat/b6d3d-staging-preview` @ `13304130a87dc247d3bdd2467bdb0f59e24047bc`
+(merge of PR #232; 17 commits ahead of `master` @ `aa301ddb`, 0 behind — clean fast-forward relationship)
+
+**Audit date:** 2026-12-08 · **Mode:** read-only audit, no source changes
+
+---
+
+## 0. Baseline health — VERIFIED GREEN
+
+The CI workflow never ran on any staging commit (see B-1), so the first question was whether
+staging is actually sound. It is. Full CI-equivalent executed locally at the audit base:
+
+| Gate | Command | Result |
+|---|---|---|
+| Unity presentation contract | `npm run test:unity-presentation` | **467 pass / 0 fail** |
+| B6D3B streaming harness | `npx tsx --test src/lib/unity-stream-proof/*.test.ts` (4 files) | **67 pass / 0 fail** |
+| B6D3B PR-1 security & delivery | `npm run test:unity-security-delivery` | **172 pass / 0 fail** |
+| Web typecheck | `npx tsc --noEmit -p tsconfig.json` | **clean (no diagnostics)** |
+| Web production build | `npm run build` | **success** (full route manifest emitted) |
+| Realtime server build | `npm run build` (tsc) | **success** |
+
+**Total: 706 tests passing, 0 failures, both builds green.**
+
+Consequence for release planning: the CI gap (B-1) is a **process/regression risk**, not a
+current breakage. Staging is releasable-quality at the build level; the blockers below are
+behavioural defects in the Free Play loop.
+
+---
+
+## 1. Prioritized blocker list
+
+Severity key — **S1** release-critical (blocks beta), **S2** should-fix before beta,
+**S3** deferrable past beta.
+
+### B-1 · CI does not run on Staging PRs — S1 (process)
+
+**Status:** CONFIRMED (empirical)
+
+`.github/workflows/ci.yml` triggers only on `master`:
+
+```yaml
+on:
+  pull_request:
+    branches: [master]
+  push:
+    branches: [master]
+```
+
+Every staging integration PR therefore merged with **zero** GitHub Actions verification.
+
+**Evidence** — check-runs by commit:
+
+| Commit | Check-runs |
+|---|---|
+| `aa301ddb` (master HEAD) | `Web — typecheck & build` ✅, `Realtime server — typecheck & build` ✅, + Dependabot |
+| `b1010eb5` (PR #232 head) | **only** `Vercel Preview Comments` |
+| `13304130` (staging HEAD) | **only** `Vercel Preview Comments` |
+
+**Secondary gap:** `test:auth-recovery` is a registered npm script but is invoked by **no**
+CI step, on any branch. Password-recovery logic is unguarded by CI everywhere.
+
+**Suggested fix (smallest safe):** add `feat/b6d3d-staging-preview` to both trigger lists;
+add an `Auth recovery tests` step running `npm run test:auth-recovery`. No job logic changes.
+
+**Dependencies:** none. **Must land first** — it is the gate that verifies every other fix.
+
+**Acceptance tests:** a PR targeting `feat/b6d3d-staging-preview` shows both CI jobs;
+`check-runs` for its head commit lists `Web — typecheck & build` and
+`Realtime server — typecheck & build`; the auth-recovery step appears and passes.
+
+---
+
+### B-2 · Rematch vote state is event-only — desyncs on reconnect/refresh — S1
+
+**Status:** CONFIRMED (static analysis, server + client)
+
+Rematch vote state lives in `room.rematchVotes` and is delivered to clients **only** through
+the transient `match:rematch:update` event (`apps/realtime-server/src/socket/rematch.ts:175`).
+It appears in **no** authoritative state snapshot:
+
+- `emitMatchState` → `match:update` payload (`src/index.ts:720-739`) — no vote field.
+- `buildRoomUpdatePayload` → `room:update` payload (`src/index.ts:654-665`) — no vote field.
+
+The codebase already recognises exactly this class of bug and fixed it for picks, in the same
+payload (`src/index.ts:710-718`):
+
+```ts
+// Reconnect/refresh safety: broadcast which roles have already locked a
+// pick this round (booleans only — no lane data). This lets a rejoining
+// client know an opponent has already locked ...
+const picksLocked = { KICKER: ..., KEEPER: ... };
+```
+
+The identical treatment was never applied to `rematchVotes`.
+
+**Reproduction:**
+1. A and B complete a Free Play match.
+2. A clicks Rematch. Server records `votes=[A]`, broadcasts `{votes:1, required:2}`.
+3. B refreshes the tab (or suffers a brief network drop and reconnects).
+4. B's client remounts; `rematchVotes` state re-initialises to `0`
+   (`MatchRoomPanel.tsx` `onRematchUpdate` is the only writer, at line 2363).
+5. **B's UI shows no pending rematch request.** A's UI shows "1/2, waiting for opponent".
+6. If B waits for A rather than clicking, both wait indefinitely — the post-match loop deadlocks.
+
+**Impact:** the post-match rematch is the primary Free Play retention loop. A refresh or a
+mobile network blip on the results screen silently strands it.
+
+**Suggested fix (smallest safe):** add vote state to the `match:update` payload, mirroring
+`picksLocked` — e.g. `rematchVotes: room.rematchVotes.length`, `rematchRequired:
+room.players.length`, and a self-flag `rematchVotedByMe` derived per-recipient (or ship the
+voter-id list, which is already visible to both players via `lastRequesterId`). Client hydrates
+its rematch state from `match:update` in addition to the existing event.
+
+**Dependencies:** B-1 (so the fix is CI-verified).
+
+**Acceptance tests:**
+- Server unit: after one vote, the `match:update` payload reports `rematchVotes: 1`,
+  `rematchRequired: 2`.
+- Server unit: after `resetRoomForRematch`, the payload reports `rematchVotes: 0`.
+- Server unit: after a decline, the payload reports `rematchVotes: 0`.
+- Client: a remount that receives only `match:update` (no `match:rematch:update`) renders the
+  pending-rematch state.
+- Regression: existing `match:rematch:update` behaviour unchanged.
+
+---
+
+### B-3 · Public offers leak into the lobby after their room ends or is swept — S1
+
+**Status:** CONFIRMED (static analysis)
+
+The lobby offer broadcast applies **no** filter on the backing room's state
+(`apps/realtime-server/src/socket/publicOffers.ts:102`):
+
+```ts
+offers: Array.from(publicOffers.values()).sort((a, b) => b.createdAt - a.createdAt),
+```
+
+Offer removal is **lazy only** — it happens when a player tries to join
+(`publicOffers.ts:600`: `if (room.matchEnded) { publicOffers.delete(offerId); ... }`).
+Nothing removes an offer when the match ends or the room is destroyed:
+
+- `endMatch` (`src/index.ts:1300-1439`) never touches `publicOffers`. The only references to
+  the map in `index.ts` are `.size` for diagnostics (line 633) and the host-grace loop (2223).
+- `removeRoomNow` (`src/room/cleanup.ts:120`) is documented as the single point that prevents
+  store leaks, and its own header enumerates the stores it guarantees: `rooms`,
+  `tournamentMatchRooms`, `resolveRoundSeqByRoom`, spectator memberships, `playerActiveRooms`.
+  **`publicOffers` is absent from that list, and `cleanup.ts` never imports it.**
+- `sweepStaleRooms` (`cleanup.ts:189`) iterates `rooms` only.
+
+**Result:** after a public-offer match finishes — or after the 60s sweeper deletes the room
+outright — the offer stays in `publicOffers` and keeps being broadcast to every lobby viewer as
+a joinable challenge. In the swept case it points at a room code that no longer exists. Lobby
+viewers accumulate ghost challenges that fail only on click.
+
+**Impact:** the public-offer lobby is the main matchmaking surface for Free Play beta. Ghost
+entries make it look broken and waste every tester's click.
+
+**Suggested fix (smallest safe):** have `removeRoomNow` and `endMatch` drop the offer for that
+room code (add offer cleanup to the single-point helper, honouring its documented contract),
+**and** filter the broadcast payload defensively so an orphan can never be advertised.
+Both halves are small; the filter alone fixes the symptom, the cleanup fixes the leak.
+
+**Dependencies:** B-1.
+
+**Acceptance tests:**
+- Server unit: offer is absent from the payload once its room has `matchEnded = true`.
+- Server unit: `removeRoomNow` on an offer-backed room removes the offer from `publicOffers`.
+- Server unit: payload never contains an offer whose `roomCode` is not in `rooms`.
+- Regression: a live, waiting offer is still listed; host-disconnect grace revival still works.
+
+---
+
+### B-4 · Arena Chat can hang on "Loading chat…" forever — S2
+
+**Status:** CONFIRMED (static analysis)
+
+`fetchLobbyMessages` (`apps/web/src/lib/chat/lobbyChat.ts:64`) documents a contract it does
+not keep — "Never throws — returns a friendly error result for the panel to render" — but has
+**no `try`/`catch`**. Three unguarded await sites, the first of which throws even on a
+*successful* call that returns a null payload:
+
+```ts
+const { data: { session } } = await supabase.auth.getSession();   // destructures data.session
+```
+
+If `data` is `null`, this is an outright `TypeError: Cannot destructure property 'session' of
+… as it is null`. Lines 73 and 93 (`supabase.from(...)`) reject on genuine network/DNS/CORS
+failure rather than resolving with `{ error }`.
+
+The panel does not compensate — `loadMessages` (`LobbyChatPanel.tsx:52-64`) has no
+`try`/`catch`/`finally`, so a rejection skips `setLoading(false)` at line 63:
+
+```ts
+const result = await fetchLobbyMessages();   // throws → nothing below runs
+if (cancelledRef.current) return;
+...
+setLoading(false);                           // never reached
+```
+
+**Result:** permanent "Loading chat…" spinner, **no error message**, and no recovery — the
+12s poller re-enters the same throwing path. This is the "Arena Chat initialization failure"
+signature.
+
+**Note on correctness of the rest of the feature:** the RLS migration
+(`supabase/migrations/20260613120000_lobby_chat_v1.sql`) is sound — RLS on, SELECT limited to
+`status='visible'` for `authenticated`, INSERT forced to `user_id = auth.uid()`, no
+UPDATE/DELETE policy, grants match. No schema change is needed.
+
+**Suggested fix (smallest safe):** wrap both lib functions in `try`/`catch` returning the
+documented friendly-error result (honouring the existing contract), and use `try`/`finally`
+in the panel so `setLoading(false)` always runs. Error-state UI already exists (`loadError`).
+
+**Dependencies:** B-1.
+
+**Acceptance tests:**
+- Lib unit: a rejecting auth client yields `{ ok: false, error: … }`, does not throw.
+- Lib unit: `getSession()` resolving with `data: null` yields `{ ok: false }`, does not throw.
+- Lib unit: a rejecting PostgREST query yields `{ ok: false }`, does not throw.
+- Component: after a failed load the panel renders the error and leaves loading state.
+- Regression: happy path still renders messages oldest→newest with `mine` flagged.
+
+---
+
+### B-5 · Server emits rematch finalization events with no client listener — S2
+
+**Status:** CONFIRMED (static analysis)
+
+The server emits two UX signals during a slow post-match finalization
+(`socket/rematch.ts:206` and `:217`):
+
+- `match:rematch:finalizing` — emitted immediately when both players accept while
+  `finalizationInFlight` is true.
+- `match:rematch:still-finalizing` — emitted after `REMATCH_FINALIZATION_TIMEOUT_MS` (8000ms).
+
+A repository-wide search of `apps/web/src` finds **no listener for either event**. The client
+registers only `match:rematch:update`, `:accepted`, `:declined`
+(`MatchRoomPanel.tsx:2363-2365`).
+
+**Result:** when finalization is slow, both players sit on an unexplained frozen "waiting"
+state for 8s+ with no feedback — the exact condition these events were added to communicate.
+The server-side deferral machinery itself is correct (verified: `endMatch`'s `finally` clears
+`pendingRematchReset` and the timeout handle before calling `resetRoomForRematch`, and cleanup
+is correctly skipped afterwards via `matchEnded`).
+
+**Suggested fix (smallest safe):** client-only — add the two listeners and surface a
+"Finalizing previous match…" state on the existing rematch UI. No server change.
+
+**Dependencies:** B-1; share a PR with B-2 (same client region, same feature).
+
+**Acceptance tests:** component test asserting each event sets the finalizing state, and that
+`match:rematch:accepted` clears it.
+
+---
+
+### B-6 · Lane controls can fall below the fold on short viewports — S2
+
+**Status:** NOT YET REPRODUCED — requires browser QA at real viewport sizes
+
+Static finding: `MatchRoomPanel.tsx` contains **no** `scrollIntoView` call and no sticky
+positioning on the lane-control region, so there is no mechanism that brings the controls into
+view when the round timer starts. Whether they actually fall below the fold is viewport- and
+content-dependent and cannot be settled by reading source.
+
+**Why this is not yet classified:** a prior review in this programme found a visual-QA artifact
+had been captured on a fixed 584×863 canvas, which invalidated its desktop conclusions. I will
+not assert a layout defect without measuring at genuine device viewports.
+
+**Planned reproduction:** authorized browser QA against Staging Free Play — measure the lane
+controls' bounding box against the visual viewport at 360×640, 390×844, 414×896 and
+768×1024, during an active round with the timer running.
+
+**Suggested fix (deferred until measured):** if confirmed, the minimal change is to scroll the
+control region into view on round start, or make it sticky within the match column — chosen
+only once the measurement shows which.
+
+**Dependencies:** B-1; browser QA access to Staging.
+
+---
+
+## 2. Items explicitly investigated and found SOUND
+
+Recording these so they are not re-opened. Each was a hypothesis I formed and then disproved
+by reading the code:
+
+| Hypothesis | Verdict |
+|---|---|
+| `resetRoomForRematch` never clears `pendingRematchReset` / its timeout → decline permanently broken, leaked timer | **FALSE.** `endMatch`'s `finally` (`index.ts:1417-1428`) clears both *before* calling the reset. |
+| Deferred reset then schedules cleanup that tears down the new match | **FALSE.** `index.ts:1434` guard holds — `resetRoomForRematch` sets `matchEnded = false`, so cleanup is skipped. |
+| A player leaving drops `room.players.length` to 1 → `votes===2` unreachable, deadlock | **FALSE.** `room.players` is never spliced or filtered anywhere; players carry a `present` flag, so vote math is stable across disconnects. |
+| Lobby chat RLS/grants misconfigured | **FALSE.** Migration is correct and needs no change (see B-4). |
+| Staging is broken because CI never ran | **FALSE.** 706 tests pass, both builds green (see §0). |
+
+---
+
+## 3. Safe implementation order
+
+Each step is its own isolated worktree, branch and draft PR targeting **only**
+`feat/b6d3d-staging-preview`.
+
+| # | Item | Branch | Why this position |
+|---|---|---|---|
+| 1 | **B-1** CI coverage | `ci/staging-pr-coverage` | Infrastructure-only, zero runtime risk. Must land first so every later PR is actually verified. |
+| 2 | **B-3** offer leak | `fix/public-offer-stale-cleanup` | Server-only, self-contained, no client coupling. Highest tester-visible win. |
+| 3 | **B-2** + **B-5** rematch sync | `fix/rematch-vote-state-sync` | Server payload + client hydration + the two missing listeners — one coherent feature area, reviewed together. |
+| 4 | **B-4** chat resilience | `fix/lobby-chat-error-resilience` | Client/lib-only, fully isolated from gameplay. |
+| 5 | **B-6** lane controls | `fix/lane-controls-viewport` | Blocked on browser-QA measurement; scope decided by data. |
+
+Rationale for not batching: B-1 must be independently verifiable; B-2/B-3 touch the realtime
+server's authoritative state and deserve separate review; B-4 cannot regress gameplay and so
+can land in parallel once B-1 is in.
+
+---
+
+## 4. Release-critical vs deferrable
+
+**Release-critical (block beta):** B-1, B-2, B-3.
+**Should-fix (strongly preferred before beta):** B-4, B-5, B-6.
+**Deferrable past beta:** nothing in this backlog — scope was held to the Free Play loop.
+
+**Out of scope, deliberately untouched:** wallet/economy (stays off), tournaments, Unity
+cohort delivery, the other four games (must remain Coming Soon and non-interactive), lint debt.
+
+---
+
+## 5. Evidence & reproducibility
+
+Every §0 figure is reproducible from the audit base with the CI workflow's own commands and
+its documented placeholder env (`NEXT_PUBLIC_SUPABASE_URL=https://placeholder.supabase.co`,
+`NEXT_PUBLIC_SUPABASE_ANON_KEY=ci-placeholder-anon-key`). Each blocker above cites exact
+file:line at `13304130`. No production system was contacted during this audit; no source file
+was modified.
+
+**Still outstanding for the release checklist** (not yet executed): reconnect/completion/
+persistence runs and mobile QA against Staging Free Play via authorized browser QA — these
+need a live Staging session and are the remaining gap between this backlog and an RC sign-off.
