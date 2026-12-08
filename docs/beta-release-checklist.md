@@ -14,7 +14,7 @@ This file tracks **state**: what is done, what is proven, and what is still open
 | ID | Blocker | Sev | Issue | PR | Status |
 |---|---|---|---|---|---|
 | B-1 | CI does not run on Staging PRs; auth-recovery tests run nowhere | S1 | #233 | #239 | **Fixed, CI-verified** |
-| B-2 | Rematch vote state event-only — desyncs on reconnect | S1 | #234 | #241 | **Fixed, locally verified** |
+| B-2 | Rematch vote state event-only — desyncs on reconnect | S1 | #234 | #241 | **Fixed, locally verified** (one self-review defect found and corrected — see §6) |
 | B-3 | Public offers leak into lobby after room ends/destroyed | S1 | #235 | #240 | **Fixed, locally verified** |
 | B-4 | Arena Chat can hang on "Loading chat…" forever | S2 | #236 | #242 | **Fixed, locally verified** |
 | B-5 | Rematch finalization events had no client listener | S2 | #237 | #241 | **Fixed, locally verified** |
@@ -78,15 +78,15 @@ gap, not an outage.
 | Gate | Result |
 |---|---|
 | realtime `npm test` *(new suite)* | 22 pass / 0 fail |
-| web `test:unity-presentation` (15 files) | 490 pass / 0 fail |
+| web `test:unity-presentation` (15 files) | 491 pass / 0 fail |
 | web `test:unity-security-delivery` | 172 pass / 0 fail |
 | web `test:auth-recovery` | 21 pass / 0 fail |
 | web streaming harness | 67 pass / 0 fail |
 | `npx tsc --noEmit` | clean |
 | web + realtime builds | success |
 
-**772 tests passing**, up from 727 — **45 added** by this work (22 realtime, 11 rematch
-wiring guards, 12 chat) with **0 regressions**. All 772 are CI-gated once B-1 lands.
+**773 tests passing**, up from 727 — **46 added** by this work (22 realtime, 12 rematch
+wiring guards, 12 chat) with **0 regressions**. All 773 are CI-gated once B-1 lands.
 
 ### 3.3 CI gate proven live
 
@@ -170,3 +170,39 @@ documented lint debt.
 
 No production system was contacted during this work. No credentials were read, written or
 rotated. No database migration was added or run.
+
+---
+
+## 6. Review pass and correction
+
+An independent review pass was run over the cumulative stack diff (#242, which carries
+#240 and #241). It found one real defect **in this work's own B-2 hydration**, corrected in
+`52f4c829` before any merge:
+
+The hydration derived `rematchRequested` straight from `rematchVoterIds`, so a snapshot
+predating the server recording *this* player's vote downgraded their optimistic request to
+false — and nothing restored it, because `onRematchUpdate` only ever sets that flag false
+(when `votes === 0`) and never back to true.
+
+Failure path: match ends, A clicks Rematch (optimistically `requested = true`, emits
+`match:rematch`); before the vote is recorded B reconnects, and its `room:join` calls
+`emitMatchState`, broadcasting `match:update` with zero votes; A's hydration clears the flag;
+A's vote then lands, setting `votes = 1` but leaving `requested = false`. A ends with
+`votes=1, requested=false`, which suppresses "Waiting for opponent…" and instead shows A the
+"opponent wants a rematch" prompt for A's own request. Recoverable by clicking again (the
+server dedupes via `includes`), but the state shown is wrong.
+
+Fixed by making the hydration **upgrade-only**. The downgrade stays owned by
+`onRematchUpdate` and the two rematch reset blocks, which already cover decline, match end and
+post-reset. A guard pins it, and the vacuity meta-test confirms the updated guards still
+discriminate.
+
+Other items checked during the pass and found sound, recorded so they are not re-opened:
+
+| Checked | Verdict |
+|---|---|
+| Does the offer filter leak player data to spectators? | No. `match:update` already carried both player ids via `roles`/`kickerPlayerId`/`keeperPlayerId`, and `match:rematch:update` already broadcast `lastRequesterId` to the room. |
+| Could the offer filter resurrect a consumed offer after a rematch? | No. The join handler deletes the offer before `evaluateMatchStart`, so a started match has no offer to resurrect. |
+| Could deleting an offer outside `publicOffers.ts` break an armed host-grace timer? | No. The timer callback re-reads `publicOffers`, no-ops when the offer is gone, and clears its own map entry. |
+| Does the production `dist/` now ship test files? | No — verified 0 test files emitted by `npm run build`. |
+| Does hiding ended-room offers hide a legitimate host-reconnecting offer? | No. Its room still exists with `matchEnded: false`, so it stays visible; a test pins this. |
