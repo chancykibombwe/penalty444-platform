@@ -1,0 +1,26 @@
+{
+  // Beta audit B-3 (#235): the realtime server — the authoritative
+  // gameplay process — shipped with no test runner and no tests at all;
+  // CI only ran `tsc`. This config adds a suite with NO new dependency:
+  // the existing TypeScript compiler emits the tests to `dist-test/`, and
+  // Node's built-in test runner (`node --test`, available on the Node 20
+  // that CI pins) executes them.
+  //
+  // Kept separate from `tsconfig.json` so `npm run build` — which
+  // produces the production `dist/` that `npm start` serves — never emits
+  // test files. The base config excludes `*.test.ts` for the same reason.
+  //
+  // WARNING — do not change `npm test` to `node --test dist-test`.
+  // Pointing the runner at the directory makes it execute the compiled
+  // server entry, which calls `server.listen(4000)` at import time and
+  // never exits, so the run hangs forever with no output. `package.json`
+  // therefore lists compiled test files explicitly — the same convention
+  // `apps/web` uses for its suites, and for the same reason ci.yml
+  // already records for the web route tests.
+  "extends": "./tsconfig.json",
+  "compilerOptions": {
+    "outDir": "./dist-test"
+  },
+  "include": ["src/**/*"],
+  "exclude": ["node_modules"]
+}

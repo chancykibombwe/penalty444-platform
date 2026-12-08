@@ -130,6 +130,7 @@ import {
   registerRoomSocketHandlers,
 } from "./socket/rooms";
 import { normalizeRoomCode } from "./room/codes";
+import { buildRematchSnapshot } from "./room/rematchSnapshot";
 import {
   bindStakesSocketServer,
   getStakeAmount,
@@ -717,6 +718,26 @@ function emitMatchState(roomCode: string, room: Room) {
     KEEPER: Boolean(room.picks.KEEPER),
   };
 
+  // Reconnect/refresh safety for the rematch vote (beta audit B-2, #234).
+  //
+  // Vote state previously reached clients ONLY through the transient
+  // `match:rematch:update` event and appeared in no authoritative
+  // snapshot. A player who refreshed — or whose mobile connection blipped
+  // — on the results screen came back with its rematch state reset to
+  // zero and no way to learn that the opponent was already waiting. If it
+  // then waited for them instead of clicking, the post-match loop
+  // deadlocked.
+  //
+  // This mirrors `picksLocked` directly above: same reconnect problem,
+  // same fix, same payload. Voter ids expose nothing new — `roles`,
+  // `kickerPlayerId` and `keeperPlayerId` in this very payload already
+  // carry both player ids, and `match:rematch:update` already broadcasts
+  // `lastRequesterId` to the whole room.
+  //
+  // Derived in `room/rematchSnapshot.ts` so it is unit testable without
+  // importing this module, which listens on a port at load time.
+  const rematchSnapshot = buildRematchSnapshot(room);
+
   const payload = {
     roomCode,
     roles: room.roles,
@@ -736,6 +757,7 @@ function emitMatchState(roomCode: string, room: Room) {
     tournamentId: isTournamentRoom(room) ? room.tournamentId : undefined,
     picksLocked,
     isResolving: Boolean(room.isResolving),
+    ...rematchSnapshot,
   };
   io.to(roomCode).emit("match:update", payload);
   // Scoreboard / round / status are safe for spectators (no pick state).

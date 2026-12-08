@@ -105,3 +105,11 @@ jobs:
 
       - name: TypeScript build (tsc)
         run: npm run build
+
+      # Beta audit B-3 (#235): the realtime server is the authoritative
+      # gameplay process and had no tests at all — this job ran `tsc`
+      # alone. `npm test` compiles the suite to `dist-test/` with the
+      # existing TypeScript and runs it on Node's built-in test runner, so
+      # no dependency was added.
+      - name: Realtime server tests
+        run: npm test
