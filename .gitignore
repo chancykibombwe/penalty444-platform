@@ -60,3 +60,4 @@ supabase/.temp/
 # for manual testing only. Only the penalty444/ output folder is ignored;
 # apps/web/public/unity/README.md is intentionally kept tracked.
 apps/web/public/unity/penalty444/
+dist-test/
