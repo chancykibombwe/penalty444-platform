@@ -85,8 +85,7 @@ for (const lane of LANES) {
 }
 
 test("forwards className while preserving pointer-events-none and select-none", () => {
-  const html = render("LEFT", PROD_SUMMARY_SIZE, "-my-1 mr-1.5 align-middle");
-  assert.ok(html.includes("-my-1"), "forwarded -my-1 missing");
+  const html = render("LEFT", PROD_SUMMARY_SIZE, "mr-1.5 align-middle");
   assert.ok(html.includes("mr-1.5"), "forwarded mr-1.5 missing");
   assert.ok(html.includes("align-middle"), "forwarded align-middle missing");
   assert.ok(html.includes("pointer-events-none"), "pointer-events-none must stay intact");
@@ -144,6 +143,29 @@ test("static guard: MatchRoomPanel uses 44px button size and 22px summary size c
   const summaryUses = uses.filter((u) => /size=\{LANE_SUMMARY_ICON_SIZE\}/.test(u));
   assert.ok(controlUse, "lane button must pass size={LANE_CONTROL_ICON_SIZE}");
   assert.equal(summaryUses.length, 2, "both result summaries must pass size={LANE_SUMMARY_ICON_SIZE}");
+});
+
+test("static guard: both summary LaneGlyphs keep align-middle and ban negative vertical margins", () => {
+  // Scoped to the two result-summary call sites only (size={LANE_SUMMARY_ICON_SIZE}).
+  // Negative vertical margins (e.g. -my-1) shrink the line box so truncate clips the 22px icon.
+  const uses = panelSource.match(/<LaneGlyph[\s\S]*?\/>/g) ?? [];
+  const summaryUses = uses.filter((u) => /size=\{LANE_SUMMARY_ICON_SIZE\}/.test(u));
+  assert.equal(summaryUses.length, 2, "expected both kicker and keeper summary LaneGlyphs");
+
+  for (const [i, u] of summaryUses.entries()) {
+    assert.ok(
+      /size=\{LANE_SUMMARY_ICON_SIZE\}/.test(u),
+      `summary[${i}] must keep size={LANE_SUMMARY_ICON_SIZE}`,
+    );
+    assert.ok(/\balign-middle\b/.test(u), `summary[${i}] must retain align-middle`);
+    assert.ok(
+      !/-m[ytb]?-/.test(u),
+      `summary[${i}] must not use a negative vertical margin class (clipping): ${u}`,
+    );
+    assert.ok(!/\bon[A-Z][A-Za-z]*=/.test(u), `summary[${i}] must stay noninteractive (no handlers)`);
+    assert.ok(!/\brole=/.test(u), `summary[${i}] must stay decorative (no role)`);
+    assert.ok(!/\btabIndex=/.test(u), `summary[${i}] must stay decorative (no tabIndex)`);
+  }
 });
 
 test("static guard: lane button keeps handler, disabled, aria-pressed, and pick() path (order-independent)", () => {

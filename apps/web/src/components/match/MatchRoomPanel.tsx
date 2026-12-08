@@ -4055,7 +4055,7 @@ export default function MatchRoomPanel({ roomCode }: { roomCode: string }) {
                     <LaneGlyph
                       lane={shownResult.kickerPick}
                       size={LANE_SUMMARY_ICON_SIZE}
-                      className="-my-1 mr-1.5 align-middle"
+                      className="mr-1.5 align-middle"
                     />
                     {shownResult.kickerPick}
                   </>
@@ -4086,7 +4086,7 @@ export default function MatchRoomPanel({ roomCode }: { roomCode: string }) {
                     <LaneGlyph
                       lane={shownResult.keeperPick}
                       size={LANE_SUMMARY_ICON_SIZE}
-                      className="-my-1 mr-1.5 align-middle"
+                      className="mr-1.5 align-middle"
                     />
                     {shownResult.keeperPick}
                   </>
