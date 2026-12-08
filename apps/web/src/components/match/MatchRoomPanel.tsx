@@ -118,6 +118,17 @@ type MatchUpdatePayload = {
   // a refresh without exposing the opponent's chosen lane.
   picksLocked?: { KICKER?: boolean; KEEPER?: boolean };
   isResolving?: boolean;
+  // Rematch vote state (beta audit B-2, #234). Previously the vote count
+  // arrived ONLY via the transient `match:rematch:update` event, so a
+  // refresh or reconnect on the results screen lost it and the player
+  // could not see that the opponent was already waiting. Carried here —
+  // alongside `picksLocked`, which exists for the same reconnect reason —
+  // so the client can rehydrate from an authoritative snapshot. Optional:
+  // an older server omits them, and the client then leaves its
+  // event-driven rematch state untouched.
+  rematchVotes?: number;
+  rematchRequired?: number;
+  rematchVoterIds?: string[];
 };
 
 type MatchRejoinStatePayload = {
@@ -833,6 +844,21 @@ export default function MatchRoomPanel({ roomCode }: { roomCode: string }) {
     null
   );
   const [rematchRequested, setRematchRequested] = useState(false);
+  /**
+   * Beta audit B-5 (#237): the server emits `match:rematch:finalizing` and
+   * `match:rematch:still-finalizing` while the previous match's
+   * save/progression/settlement chain is still running and the rematch
+   * reset is deferred. Neither event had any client listener, so both
+   * players sat on an unexplained frozen "waiting" state for 8s+ — exactly
+   * what those events were added to communicate.
+   *
+   * `"waiting"` is the first signal (reset deferred), `"slow"` the 8s
+   * follow-up. Cleared when the reset actually lands
+   * (`match:rematch:accepted`) or the rematch is declined.
+   */
+  const [rematchFinalizing, setRematchFinalizing] = useState<
+    "waiting" | "slow" | null
+  >(null);
   const [scorePulse, setScorePulse] = useState<"p1" | "p2" | null>(null);
   const [impactResult, setImpactResult] = useState<
     "GOAL" | "SAVE" | "DRAW" | null
@@ -1398,6 +1424,37 @@ export default function MatchRoomPanel({ roomCode }: { roomCode: string }) {
         setPlayerNames(data.playerNames);
       }
 
+      // Beta audit B-2 (#234): rehydrate rematch vote state from this
+      // authoritative snapshot. `match:rematch:update` is transient, so a
+      // refresh or a reconnect on the results screen previously came back
+      // showing no pending rematch even while the opponent was waiting —
+      // and if this player then waited too, the post-match loop
+      // deadlocked. Applied before the `matchEnded` branch below because
+      // that branch can return early.
+      //
+      // Guarded on `undefined` so an older server that omits these fields
+      // leaves the existing event-driven state untouched.
+      if (data.rematchVotes !== undefined) {
+        setRematchVotes(data.rematchVotes);
+
+        if (data.rematchRequired !== undefined) {
+          setRematchRequired(data.rematchRequired);
+        }
+
+        const voterIds = data.rematchVoterIds;
+        if (voterIds && identity?.playerId) {
+          // Whether *this* player has already voted, so the button state
+          // survives a refresh instead of inviting a duplicate click.
+          setRematchRequested(voterIds.includes(identity.playerId));
+        }
+
+        if (data.rematchVotes > 0) {
+          // Mirrors `onRematchUpdate`: a live vote supersedes a stale
+          // decline banner.
+          setRematchDeclinedBy(null);
+        }
+      }
+
       if (data.matchEnded) {
         if (matchAbortedRef.current) {
           console.info("[ActiveMatch] cleared_terminal", { reason: "match:update_aborted" });
@@ -1954,6 +2011,9 @@ export default function MatchRoomPanel({ roomCode }: { roomCode: string }) {
       setLastRematchRequesterId(null);
       setRematchDeclinedBy(null);
       setRematchRequested(false);
+      // B-5 (#237): clear any finalizing notice with the rest of the
+      // rematch state.
+      setRematchFinalizing(null);
       setLeaveMatchBusy(false);
 
       // ── Unity live shadow preview (B5B2) — MATCH END, default-off ──
@@ -2028,11 +2088,28 @@ export default function MatchRoomPanel({ roomCode }: { roomCode: string }) {
 
     function onRematchDeclined(payload: RematchDeclinedPayload) {
       setRematchDeclinedBy(payload.declinedBy);
+      setRematchFinalizing(null);
       console.info("[ActiveMatch] cleared_terminal", { reason: "match:rematch:declined" });
       clearActiveMatch();
     }
 
+    // Beta audit B-5 (#237): both players accepted, but the previous
+    // match's finalization chain is still running so the server deferred
+    // the room reset. Without this the UI froze silently until the reset
+    // landed.
+    function onRematchFinalizing() {
+      setRematchFinalizing("waiting");
+    }
+
+    // The server's 8s follow-up: still finalizing, still queued. It never
+    // forces a reset, so this is purely reassurance that the wait is known.
+    function onRematchStillFinalizing() {
+      setRematchFinalizing("slow");
+    }
+
     function onRematchAccepted() {
+      // The deferred reset has landed (or there was never a wait).
+      setRematchFinalizing(null);
       if (disconnectCountdownRef.current !== null) {
         clearDisconnectCountdownVisual();
       }
@@ -2060,6 +2137,9 @@ export default function MatchRoomPanel({ roomCode }: { roomCode: string }) {
       setLastRematchRequesterId(null);
       setRematchDeclinedBy(null);
       setRematchRequested(false);
+      // B-5 (#237): clear any finalizing notice with the rest of the
+      // rematch state.
+      setRematchFinalizing(null);
       setRevealStage("IDLE");
       setPhase("NORMAL");
       setSuddenDeathRound(0);
@@ -2363,6 +2443,10 @@ export default function MatchRoomPanel({ roomCode }: { roomCode: string }) {
     socket.on("match:rematch:update", onRematchUpdate);
     socket.on("match:rematch:accepted", onRematchAccepted);
     socket.on("match:rematch:declined", onRematchDeclined);
+    // Beta audit B-5 (#237): the server has always emitted these two; the
+    // client had no listener for either.
+    socket.on("match:rematch:finalizing", onRematchFinalizing);
+    socket.on("match:rematch:still-finalizing", onRematchStillFinalizing);
     socket.on("match:aborted", onMatchAborted);
     socket.on("error:message", onErrorMessage);
     // Phase 6C — readiness authority pre-start events.
@@ -2402,6 +2486,8 @@ export default function MatchRoomPanel({ roomCode }: { roomCode: string }) {
       socket.off("match:rematch:update", onRematchUpdate);
       socket.off("match:rematch:accepted", onRematchAccepted);
       socket.off("match:rematch:declined", onRematchDeclined);
+      socket.off("match:rematch:finalizing", onRematchFinalizing);
+      socket.off("match:rematch:still-finalizing", onRematchStillFinalizing);
       socket.off("match:aborted", onMatchAborted);
       socket.off("error:message", onErrorMessage);
       socket.off("match:waitingForOpponent", onMatchWaitingForOpponent);
@@ -3643,9 +3729,26 @@ export default function MatchRoomPanel({ roomCode }: { roomCode: string }) {
           {!isTournamentMatch &&
           rematchRequested &&
           rematchVotes < rematchRequired &&
-          !rematchDeclinedBy ? (
+          !rematchDeclinedBy &&
+          !rematchFinalizing ? (
             <p className="mt-2 text-xs font-semibold text-zinc-300 sm:mt-3 sm:text-sm">
               Waiting for opponent...
+            </p>
+          ) : null}
+
+          {/*
+            Beta audit B-5 (#237): both players accepted but the previous
+            match is still being finalized, so the server deferred the
+            reset. These events previously had no listener at all and the
+            screen simply froze. This takes precedence over "Waiting for
+            opponent..." above, which would be misleading here — the
+            opponent has already accepted.
+          */}
+          {!isTournamentMatch && rematchFinalizing ? (
+            <p className="mt-2 text-xs font-semibold text-zinc-300 sm:mt-3 sm:text-sm">
+              {rematchFinalizing === "slow"
+                ? "Still saving the last match — your rematch is queued and will start automatically."
+                : "Saving the last match before the rematch starts..."}
             </p>
           ) : null}
 
