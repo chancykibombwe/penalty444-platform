@@ -22,6 +22,7 @@ import {
   readTournamentMatchHandoff,
   type TournamentMatchHandoff,
 } from "../../lib/tournament/matchHandoff";
+import LaneGlyph from "./LaneGlyph";
 import MatchAtmosphereLayer from "./MatchAtmosphereLayer";
 import MatchStagingScreen from "./MatchStagingScreen";
 import MatchResultOverlay from "./MatchResultOverlay";
@@ -34,7 +35,6 @@ import {
   classifyRoundTransition,
   getPostMatchPresentation,
   isValidLane,
-  laneEmoji,
   LANES,
   MATCH_PRESENTATION_CSS,
   MATCH_REVEAL_HOLD_CASUAL_MS,
@@ -200,6 +200,13 @@ type MatchStatusPayload = {
   isResume?: boolean;
   round?: number;
 };
+
+// Stage 6O-D2c-c: approved 3D lane icon sizes (CSS px). Fixed sizes (not CSS
+// breakpoints) so next/image requests a small matching variant (w=48/96),
+// never the 512px source. 44px leaves headroom inside the smallest (h-20 =
+// 80px) lane button even in its "selected + Locked" state.
+const LANE_CONTROL_ICON_SIZE = 44;
+const LANE_SUMMARY_ICON_SIZE = 22;
 
 function getLaneButtonClass(
   lane: Lane,
@@ -3919,8 +3926,8 @@ export default function MatchRoomPanel({ roomCode }: { roomCode: string }) {
                   }
                 )}`}
               >
-                <span className="text-2xl leading-none sm:text-3xl md:text-4xl">
-                  {laneEmoji(lane)}
+                <span className="flex shrink-0 items-center justify-center leading-none">
+                  <LaneGlyph lane={lane} size={LANE_CONTROL_ICON_SIZE} />
                 </span>
                 <span className="text-[10px] font-black uppercase leading-none tracking-widest sm:mt-0.5 sm:text-xs md:mt-0.5 md:text-sm">
                   {lane}{myPick === lane ? " ✓" : ""}
@@ -4043,9 +4050,18 @@ export default function MatchRoomPanel({ roomCode }: { roomCode: string }) {
                 <span className="ml-1 text-white/30">· Kicker</span>
               </p>
               <p className="mt-0.5 truncate text-sm font-black leading-tight sm:mt-1.5 sm:text-2xl md:text-3xl">
-                {shownResult?.kickerPick
-                  ? `${laneEmoji(shownResult.kickerPick)} ${shownResult.kickerPick}`
-                  : "—"}
+                {shownResult?.kickerPick ? (
+                  <>
+                    <LaneGlyph
+                      lane={shownResult.kickerPick}
+                      size={LANE_SUMMARY_ICON_SIZE}
+                      className="mr-1.5 align-middle"
+                    />
+                    {shownResult.kickerPick}
+                  </>
+                ) : (
+                  "—"
+                )}
               </p>
             </div>
 
@@ -4065,9 +4081,18 @@ export default function MatchRoomPanel({ roomCode }: { roomCode: string }) {
                 <span className="ml-1 text-white/30">· Keeper</span>
               </p>
               <p className="mt-0.5 truncate text-sm font-black leading-tight sm:mt-1.5 sm:text-2xl md:text-3xl">
-                {shownResult?.keeperPick
-                  ? `${laneEmoji(shownResult.keeperPick)} ${shownResult.keeperPick}`
-                  : "—"}
+                {shownResult?.keeperPick ? (
+                  <>
+                    <LaneGlyph
+                      lane={shownResult.keeperPick}
+                      size={LANE_SUMMARY_ICON_SIZE}
+                      className="mr-1.5 align-middle"
+                    />
+                    {shownResult.keeperPick}
+                  </>
+                ) : (
+                  "—"
+                )}
               </p>
             </div>
           </div>
