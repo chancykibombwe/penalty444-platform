@@ -41,7 +41,8 @@ const PATTERNS = {
   payloadDeclaresVoterIds: /rematchVoterIds\?:\s*string\[\]/,
   hydratesVotes: /setRematchVotes\(data\.rematchVotes\)/,
   hydratesRequired: /setRematchRequired\(data\.rematchRequired\)/,
-  hydratesOwnVote: /setRematchRequested\(\s*voterIds\.includes\(/,
+  hydratesOwnVote:
+    /voterIds\.includes\(identity\.playerId\)\)\s*\{[\s\S]{0,60}?setRematchRequested\(true\)/,
   guardsOlderServer: /data\.rematchVotes\s*!==\s*undefined/,
   onFinalizing: /socket\.on\("match:rematch:finalizing",/,
   onStillFinalizing: /socket\.on\("match:rematch:still-finalizing",/,
@@ -74,6 +75,19 @@ test("B-2: a reconnecting player's own vote is restored from voter ids", () => {
     panelSource,
     PATTERNS.hydratesOwnVote,
     "without this a refresh invites a duplicate rematch click"
+  );
+});
+
+test("B-2: hydration never downgrades this player's own pending request", () => {
+  // A snapshot can predate the server recording a vote this player just
+  // cast. Downgrading from it would clear the optimistic request with
+  // nothing to restore it — `onRematchUpdate` only ever sets this flag
+  // false. Found by review of this very change; the guard pins the fix.
+  assert.doesNotMatch(
+    panelSource,
+    /setRematchRequested\(\s*voterIds\.includes\(/,
+    "hydration must only ever set rematchRequested true; the downgrade " +
+      "belongs to onRematchUpdate (votes === 0) and the reset blocks"
   );
 });
 
@@ -160,7 +174,8 @@ test("meta: every guard pattern fails on source with its target removed", () => 
     payloadDeclaresVoterIds: /rematchVoterIds\?: string\[\];/g,
     hydratesVotes: /setRematchVotes\(data\.rematchVotes\);/g,
     hydratesRequired: /setRematchRequired\(data\.rematchRequired\);/g,
-    hydratesOwnVote: /setRematchRequested\(voterIds\.includes\([^)]*\)\);/g,
+    hydratesOwnVote:
+      /if \(voterIds\.includes\(identity\.playerId\)\) \{[\s\S]*?\n\s*\}/g,
     guardsOlderServer: /data\.rematchVotes !== undefined/g,
     onFinalizing: /socket\.on\("match:rematch:finalizing", [^)]*\);/g,
     onStillFinalizing: /socket\.on\("match:rematch:still-finalizing", [^)]*\);/g,

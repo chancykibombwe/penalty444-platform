@@ -1443,9 +1443,27 @@ export default function MatchRoomPanel({ roomCode }: { roomCode: string }) {
 
         const voterIds = data.rematchVoterIds;
         if (voterIds && identity?.playerId) {
-          // Whether *this* player has already voted, so the button state
+          // Restore this player's own pending request so the button state
           // survives a refresh instead of inviting a duplicate click.
-          setRematchRequested(voterIds.includes(identity.playerId));
+          //
+          // UPGRADE ONLY — deliberately never sets this back to false.
+          // A snapshot can predate the server recording a vote this
+          // player just cast: the click handler sets `rematchRequested`
+          // true optimistically, and if the opponent reconnects in that
+          // window its `room:join` broadcasts a `match:update` carrying
+          // zero votes. Downgrading here would clear the optimistic
+          // request with nothing to restore it, because `onRematchUpdate`
+          // only ever sets this flag false (when votes === 0) and never
+          // back to true — leaving votes=1 with requested=false, which
+          // suppresses "Waiting for opponent..." and instead shows this
+          // player the "opponent wants a rematch" prompt for their own
+          // request.
+          //
+          // The downgrade is owned by `onRematchUpdate` (votes === 0) and
+          // by the two rematch reset blocks.
+          if (voterIds.includes(identity.playerId)) {
+            setRematchRequested(true);
+          }
         }
 
         if (data.rematchVotes > 0) {
