@@ -82,16 +82,32 @@ test("B-2: a reconnecting player's own vote is restored from voter ids", () => {
   );
 });
 
-test("B-2: hydration never downgrades this player's own pending request", () => {
-  // A snapshot can predate the server recording a vote this player just
-  // cast. Downgrading from it would clear the optimistic request with
-  // nothing to restore it — `onRematchUpdate` only ever sets this flag
-  // false. Found by review of this very change; the guard pins the fix.
+test("B-2: match:update hydration never downgrades this player's pending request", () => {
+  // A broadcast snapshot can predate the server recording a vote this
+  // player just cast. Downgrading from it would clear the optimistic
+  // request with nothing to restore it. Found by review of this change.
+  //
+  // Scope: onMatchUpdate only. The rematchOpen rejoin path intentionally
+  // syncs both ways because it answers THIS socket's own room:join.
+  const onMatchUpdateStart = panelSource.indexOf("function onMatchUpdate");
+  const onMatchRejoinStart = panelSource.indexOf("function onMatchRejoinState");
+  assert.ok(onMatchUpdateStart >= 0 && onMatchRejoinStart > onMatchUpdateStart);
+  const onMatchUpdateSource = panelSource.slice(
+    onMatchUpdateStart,
+    onMatchRejoinStart
+  );
   assert.doesNotMatch(
-    panelSource,
+    onMatchUpdateSource,
     /setRematchRequested\(\s*voterIds\.includes\(/,
-    "hydration must only ever set rematchRequested true; the downgrade " +
-      "belongs to onRematchUpdate (votes === 0) and the reset blocks"
+    "onMatchUpdate hydration must only ever set rematchRequested true"
+  );
+});
+
+test("B-2: rematchOpen rejoin syncs rematchRequested from voter ids both ways", () => {
+  assert.match(
+    panelSource,
+    /if \(data\.rematchOpen\) \{[\s\S]*?setRematchRequested\(voterIds\.includes\(identity\.playerId\)\)/,
+    "own-socket rejoin must clear a stale optimistic rematchRequested"
   );
 });
 

@@ -2271,14 +2271,25 @@ export default function MatchRoomPanel({ roomCode }: { roomCode: string }) {
             }
             const voterIds = data.rematchVoterIds;
             if (voterIds && identity?.playerId) {
-              // Upgrade-only — same rule as onMatchUpdate hydration.
-              if (voterIds.includes(identity.playerId)) {
-                setRematchRequested(true);
+              // Authoritative both-ways sync for THIS socket's own
+              // rejoin only. Unlike onMatchUpdate (upgrade-only), a
+              // rematchOpen rejoin answers our room:join after any
+              // in-flight optimistic click was already accepted or
+              // lost — keeping rematchRequested true with no server
+              // vote deadlocks Accept/Decline and Rematch.
+              setRematchRequested(voterIds.includes(identity.playerId));
+              // Restore the "opponent requested" Accept/Decline cue
+              // when someone else already voted and we have not.
+              const opponentVoter = voterIds.find(
+                (id) => id !== identity.playerId
+              );
+              if (opponentVoter && !voterIds.includes(identity.playerId)) {
+                setLastRematchRequesterId(opponentVoter);
+              } else if (data.rematchVotes === 0) {
+                setLastRematchRequesterId(null);
               }
             }
-            if (data.rematchVotes > 0) {
-              setRematchDeclinedBy(null);
-            }
+            setRematchDeclinedBy(null);
           }
           if (data.rematchFinalizing) {
             setRematchFinalizing("waiting");
