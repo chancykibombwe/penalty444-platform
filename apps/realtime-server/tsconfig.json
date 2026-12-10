@@ -11,5 +11,7 @@
     "rootDir": "./src",
   },
   "include": ["src/**/*"],
-  "exclude": ["node_modules"]
+  // Tests are built by `tsconfig.test.json` into `dist-test/` so the
+  // production `dist/` that `npm start` serves stays test-free.
+  "exclude": ["node_modules", "src/**/*.test.ts"]
 }

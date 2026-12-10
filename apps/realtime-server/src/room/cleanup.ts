@@ -17,17 +17,25 @@
  * Both helpers route through `removeRoomNow` which is the single point
  * that actually deletes from in-memory stores. This guarantees that no
  * codepath leaks `rooms`, `tournamentMatchRooms`, `resolveRoundSeqByRoom`,
- * spectator memberships, or `playerActiveRooms` references.
+ * spectator memberships, `publicOffers`, or `playerActiveRooms`
+ * references.
+ *
+ * Beta audit B-3 (#235): `publicOffers` was absent from that guarantee —
+ * this module did not even import it — so a destroyed room left its
+ * public offer behind, still advertised to the lobby as joinable. It is
+ * now part of the single-point contract above.
  */
 
 import type { Server } from "socket.io";
 import {
   playerActiveRooms,
+  publicOffers,
   rooms,
   tournamentMatchRooms,
 } from "../state/stores";
 import { clearRoomTimer } from "../gameplay/timers";
 import { cleanupEventHistory } from "../security/replayGuard";
+import { collectPublicOfferIdsForRoom } from "../socket/publicOfferVisibility";
 import { spectatorChannel } from "../socket/spectator";
 import type { Room } from "../types/room";
 
@@ -154,10 +162,31 @@ export function removeRoomNow(io: Server, room: Room, reason: string): void {
   // Sprint 4 TASK 6: drop replay-guard history bound to this room.
   cleanupEventHistory(roomCode);
 
+  // Beta audit B-3 (#235): `publicOffers` was missing from this
+  // single-point cleanup, so destroying a room orphaned any offer that
+  // advertised it. The offer stayed in the map and kept being broadcast
+  // to the lobby as a joinable challenge pointing at a room code that no
+  // longer existed.
+  //
+  // Any armed host-disconnect grace timer for these offers is left to
+  // expire on its own: its callback re-reads `publicOffers` and no-ops
+  // when the offer is gone (see `scheduleHostDisconnectGrace`), so it
+  // cannot resurrect or mutate a removed offer. The timer map entry is
+  // cleared by that same callback.
+  const orphanedOfferIds = collectPublicOfferIdsForRoom(
+    roomCode,
+    publicOffers
+  );
+  for (const offerId of orphanedOfferIds) {
+    publicOffers.delete(offerId);
+  }
+
   rooms.delete(roomCode);
 
   console.log(
-    `[Cleanup] completed roomCode=${roomCode} reason=${reason} remainingRooms=${rooms.size}`
+    `[Cleanup] completed roomCode=${roomCode} reason=${reason} ` +
+      `removedOffers=${orphanedOfferIds.length} remainingRooms=${rooms.size} ` +
+      `remainingOffers=${publicOffers.size}`
   );
 }
 

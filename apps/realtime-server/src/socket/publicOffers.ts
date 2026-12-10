@@ -19,6 +19,7 @@ import {
   getSocketUserId,
 } from "../security/socketIdentity";
 import { diagLog } from "../diagnostics/log";
+import { selectVisiblePublicOffers } from "./publicOfferVisibility";
 
 /**
  * Host-disconnect grace window for public match offers.
@@ -97,11 +98,20 @@ function getDeps(): PublicOfferHandlerDeps {
   return offerDeps;
 }
 
+/**
+ * Beta audit B-3 (#235): this previously emitted the raw `publicOffers`
+ * map, so an offer whose room had ended — or had been destroyed by
+ * `removeRoomNow` / `sweepStaleRooms` — was still advertised to every
+ * lobby viewer as a joinable challenge, failing only on click.
+ *
+ * `removeRoomNow` now drops a room's offers, so orphans should not arise
+ * in the first place. This filter is the defensive second line: a future
+ * path that forgets to clean up can still never advertise an unjoinable
+ * offer. Ordering (newest first) is unchanged.
+ */
 function getPublicOffersPayload() {
   return {
-    offers: Array.from(publicOffers.values()).sort(
-      (a, b) => b.createdAt - a.createdAt
-    ),
+    offers: selectVisiblePublicOffers(publicOffers, rooms),
   };
 }
 
