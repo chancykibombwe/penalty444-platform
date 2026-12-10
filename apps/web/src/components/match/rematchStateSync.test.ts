@@ -48,6 +48,10 @@ const PATTERNS = {
   onStillFinalizing: /socket\.on\("match:rematch:still-finalizing",/,
   offFinalizing: /socket\.off\("match:rematch:finalizing",/,
   offStillFinalizing: /socket\.off\("match:rematch:still-finalizing",/,
+  rejoinDeclaresRematchOpen: /rematchOpen\?:\s*boolean/,
+  rejoinStaysWhenRematchOpen: /if\s*\(\s*data\.rematchOpen\s*\)\s*\{/,
+  rejoinHydratesVotes:
+    /if \(data\.rematchOpen\) \{[\s\S]*?setRematchVotes\(data\.rematchVotes\);/,
 } as const;
 
 // ---------------------------------------------------------------------------
@@ -78,16 +82,32 @@ test("B-2: a reconnecting player's own vote is restored from voter ids", () => {
   );
 });
 
-test("B-2: hydration never downgrades this player's own pending request", () => {
-  // A snapshot can predate the server recording a vote this player just
-  // cast. Downgrading from it would clear the optimistic request with
-  // nothing to restore it — `onRematchUpdate` only ever sets this flag
-  // false. Found by review of this very change; the guard pins the fix.
+test("B-2: match:update hydration never downgrades this player's pending request", () => {
+  // A broadcast snapshot can predate the server recording a vote this
+  // player just cast. Downgrading from it would clear the optimistic
+  // request with nothing to restore it. Found by review of this change.
+  //
+  // Scope: onMatchUpdate only. The rematchOpen rejoin path intentionally
+  // syncs both ways because it answers THIS socket's own room:join.
+  const onMatchUpdateStart = panelSource.indexOf("function onMatchUpdate");
+  const onMatchRejoinStart = panelSource.indexOf("function onMatchRejoinState");
+  assert.ok(onMatchUpdateStart >= 0 && onMatchRejoinStart > onMatchUpdateStart);
+  const onMatchUpdateSource = panelSource.slice(
+    onMatchUpdateStart,
+    onMatchRejoinStart
+  );
   assert.doesNotMatch(
-    panelSource,
+    onMatchUpdateSource,
     /setRematchRequested\(\s*voterIds\.includes\(/,
-    "hydration must only ever set rematchRequested true; the downgrade " +
-      "belongs to onRematchUpdate (votes === 0) and the reset blocks"
+    "onMatchUpdate hydration must only ever set rematchRequested true"
+  );
+});
+
+test("B-2: rematchOpen rejoin syncs rematchRequested from voter ids both ways", () => {
+  assert.match(
+    panelSource,
+    /if \(data\.rematchOpen\) \{[\s\S]*?setRematchRequested\(voterIds\.includes\(identity\.playerId\)\)/,
+    "own-socket rejoin must clear a stale optimistic rematchRequested"
   );
 });
 
@@ -101,6 +121,18 @@ test("B-2: the pre-existing transient event handler is still wired", () => {
   // The snapshot is additive — it must not have replaced live updates.
   assert.match(panelSource, /socket\.on\("match:rematch:update",/);
   assert.match(panelSource, /socket\.off\("match:rematch:update",/);
+});
+
+test("B-2: ended rejoin stays on results when rematchOpen", () => {
+  // Without this, match:rejoinState_ended redirects to /lobby and the
+  // rematch snapshot never helps a refresh/reconnect on results.
+  assert.match(panelSource, PATTERNS.rejoinDeclaresRematchOpen);
+  assert.match(
+    panelSource,
+    PATTERNS.rejoinStaysWhenRematchOpen,
+    "onMatchRejoinState must keep the results screen when rematchOpen"
+  );
+  assert.match(panelSource, PATTERNS.rejoinHydratesVotes);
 });
 
 // ---------------------------------------------------------------------------
@@ -181,6 +213,11 @@ test("meta: every guard pattern fails on source with its target removed", () => 
     onStillFinalizing: /socket\.on\("match:rematch:still-finalizing", [^)]*\);/g,
     offFinalizing: /socket\.off\("match:rematch:finalizing", [^)]*\);/g,
     offStillFinalizing: /socket\.off\("match:rematch:still-finalizing", [^)]*\);/g,
+    rejoinDeclaresRematchOpen: /rematchOpen\?: boolean;/g,
+    rejoinStaysWhenRematchOpen: /if \(data\.rematchOpen\) \{/g,
+    // Unique to the rematchOpen rejoin path (onMatchUpdate has no rematchOpen).
+    rejoinHydratesVotes:
+      /if \(data\.rematchOpen\) \{[\s\S]*?setRematchVotes\(data\.rematchVotes\);/g,
   };
 
   for (const key of Object.keys(PATTERNS) as (keyof typeof PATTERNS)[]) {

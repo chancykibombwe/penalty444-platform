@@ -74,6 +74,7 @@ export function resetRoomForRematch(roomCode: string, room: Room) {
   room.phase = "NORMAL";
   room.suddenDeathRound = 0;
   room.matchEnded = false;
+  room.matchEndReason = undefined;
   room.matchStartedAt = undefined;
   room.rematchVotes = [];
   room.resultSaved = false;
@@ -136,6 +137,13 @@ export function registerRematchHandlers(socket: Socket) {
 
       if (!room) return;
       if (!room.matchEnded) return;
+
+      if (room.matchEndReason === "aborted") {
+        socket.emit("error:message", {
+          message: "This match was cancelled. Rematch is not available.",
+        });
+        return;
+      }
 
       if (deps.isTournamentRoom(room)) {
         socket.emit("error:message", {
@@ -246,6 +254,10 @@ export function registerRematchHandlers(socket: Socket) {
 
       if (!room) return;
       if (!room.matchEnded) return;
+
+      if (room.matchEndReason === "aborted") {
+        return;
+      }
 
       if (deps.isTournamentRoom(room)) {
         socket.emit("error:message", {

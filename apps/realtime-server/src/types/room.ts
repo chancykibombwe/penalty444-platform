@@ -45,6 +45,13 @@ export type Room = {
   suddenDeathRound: number;
   rematchVotes: string[];
   matchEnded: boolean;
+  /**
+   * Why `matchEnded` flipped. Distinguishes a normal result ("completed")
+   * from early cancel / abort ("aborted") so rematch rejoin and vote
+   * handlers can reject cancelled rooms without treating them as a
+   * free-play rematch window.
+   */
+  matchEndReason?: "completed" | "aborted";
   /** Set once when the first pick-round timer starts (2 players). */
   matchStartedAt?: number;
   matchType: MatchType;
