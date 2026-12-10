@@ -46,6 +46,48 @@ export type SendLobbyMessageResult =
   | { ok: true }
   | { ok: false; error: string };
 
+/**
+ * Read the signed-in user id out of a `supabase.auth.getSession()` result
+ * without trusting its shape (beta audit B-4, issue #236).
+ *
+ * The real defect was the *unguarded await*, not the destructure. In
+ * @supabase/auth-js 2.x, `getSession()` has no try/catch of its own: it
+ * awaits `initializePromise` and `_acquireLock`, and `_acquireLock` wraps
+ * its body only in `finally`. A `LockAcquireTimeoutError` — which extends
+ * `Error`, not `AuthError`, so the library's `isAuthError` conversion does
+ * not apply to it — therefore propagates and **rejects** `getSession()`.
+ * Lock contention across tabs makes that reachable in normal use.
+ *
+ * A rejection throws at the `await`, before any destructuring runs. It
+ * escaped `fetchLobbyMessages`, whose documented contract is that it never
+ * throws, and stranded the chat panel on its loading spinner forever. The
+ * try/catch in both exported functions is the fix for that.
+ *
+ * This helper is the smaller, complementary half: it keeps session reading
+ * total, so a shape the declared type does not promise cannot produce a
+ * second failure mode. Note the declared return type of `getSession()`
+ * always has an object `data` (`{ session: Session }` or
+ * `{ session: null }`), so `data` being null is defensive, not an observed
+ * path — an earlier revision of this comment claimed otherwise.
+ *
+ * Returns null for anonymous or unreadable sessions. Never throws.
+ */
+export function readSessionUserId(raw: unknown): string | null {
+  if (typeof raw !== "object" || raw === null) return null;
+
+  const data = (raw as { data?: unknown }).data;
+  if (typeof data !== "object" || data === null) return null;
+
+  const session = (data as { session?: unknown }).session;
+  if (typeof session !== "object" || session === null) return null;
+
+  const user = (session as { user?: unknown }).user;
+  if (typeof user !== "object" || user === null) return null;
+
+  const id = (user as { id?: unknown }).id;
+  return typeof id === "string" && id.length > 0 ? id : null;
+}
+
 function resolveDisplayName(
   userId: string,
   byId: Map<string, string | null>
@@ -62,59 +104,71 @@ function resolveDisplayName(
  * Never throws — returns a friendly error result for the panel to render.
  */
 export async function fetchLobbyMessages(): Promise<FetchLobbyMessagesResult> {
-  const {
-    data: { session },
-  } = await supabase.auth.getSession();
+  // Beta audit B-4 (#236): this function documents "never throws", but had
+  // no try/catch. Awaits below can reject on network/DNS/CORS failure or on
+  // a `getSession()` rejection (e.g. lock-acquire timeout — see
+  // `readSessionUserId`). The chat panel also lacked a try/catch, so any
+  // of those left it stuck on "Loading chat…" with no error shown and no
+  // recovery — the 12s poller just re-entered the same throw.
+  //
+  // The contract is now actually enforced here, at the boundary.
+  try {
+    const viewerId = readSessionUserId(await supabase.auth.getSession());
 
-  const viewerId = session?.user.id ?? null;
+    // RLS already restricts this to status = 'visible'; the explicit filter
+    // keeps the query intention obvious and lets the composite index help.
+    const { data, error } = await supabase
+      .from("lobby_chat_messages")
+      .select("id, created_at, user_id, message")
+      .eq("status", "visible")
+      .eq("room", "global")
+      .order("created_at", { ascending: false })
+      .limit(CHAT_FETCH_LIMIT);
 
-  // RLS already restricts this to status = 'visible'; the explicit filter
-  // keeps the query intention obvious and lets the composite index help.
-  const { data, error } = await supabase
-    .from("lobby_chat_messages")
-    .select("id, created_at, user_id, message")
-    .eq("status", "visible")
-    .eq("room", "global")
-    .order("created_at", { ascending: false })
-    .limit(CHAT_FETCH_LIMIT);
+    if (error) {
+      return { ok: false, error: "Could not load chat. Please try again." };
+    }
 
-  if (error) {
+    const rows = (data ?? []) as LobbyChatRow[];
+
+    // Resolve usernames in a single batched query against the public-read
+    // `profiles` table. We never surface user_id in the UI.
+    const userIds = Array.from(new Set(rows.map((row) => row.user_id)));
+    const byId = new Map<string, string | null>();
+
+    if (userIds.length > 0) {
+      const { data: profiles } = await supabase
+        .from("profiles")
+        .select("id, username")
+        .in("id", userIds);
+
+      for (const profile of (profiles ?? []) as {
+        id: string;
+        username: string | null;
+      }[]) {
+        byId.set(profile.id, profile.username);
+      }
+    }
+
+    const messages: LobbyChatMessage[] = rows
+      .map((row) => ({
+        id: row.id,
+        createdAt: row.created_at,
+        username: resolveDisplayName(row.user_id, byId),
+        message: row.message,
+        mine: viewerId !== null && row.user_id === viewerId,
+      }))
+      // Newest last for natural chat reading order.
+      .reverse();
+
+    return { ok: true, messages };
+  } catch (error) {
+    // Chat is a non-critical beta surface — log for diagnosis, show the
+    // same friendly message the error path already uses, and let the
+    // panel render its retry affordance.
+    console.error("[lobbyChat] fetch failed", error);
     return { ok: false, error: "Could not load chat. Please try again." };
   }
-
-  const rows = (data ?? []) as LobbyChatRow[];
-
-  // Resolve usernames in a single batched query against the public-read
-  // `profiles` table. We never surface user_id in the UI.
-  const userIds = Array.from(new Set(rows.map((row) => row.user_id)));
-  const byId = new Map<string, string | null>();
-
-  if (userIds.length > 0) {
-    const { data: profiles } = await supabase
-      .from("profiles")
-      .select("id, username")
-      .in("id", userIds);
-
-    for (const profile of (profiles ?? []) as {
-      id: string;
-      username: string | null;
-    }[]) {
-      byId.set(profile.id, profile.username);
-    }
-  }
-
-  const messages: LobbyChatMessage[] = rows
-    .map((row) => ({
-      id: row.id,
-      createdAt: row.created_at,
-      username: resolveDisplayName(row.user_id, byId),
-      message: row.message,
-      mine: viewerId !== null && row.user_id === viewerId,
-    }))
-    // Newest last for natural chat reading order.
-    .reverse();
-
-  return { ok: true, messages };
 }
 
 /**
@@ -138,26 +192,37 @@ export async function sendLobbyMessage(
     };
   }
 
-  const {
-    data: { session },
-  } = await supabase.auth.getSession();
+  // Beta audit B-4 (#236): same unguarded-throw problem as
+  // `fetchLobbyMessages` — the documented "never throws" contract was not
+  // enforced. A rejection from `getSession()` or the insert await would
+  // escape the panel's send handler and could leave the composer stuck
+  // in its sending state.
+  try {
+    const userId = readSessionUserId(await supabase.auth.getSession());
 
-  if (!session) {
-    return { ok: false, error: "Please sign in to chat." };
-  }
+    if (!userId) {
+      return { ok: false, error: "Please sign in to chat." };
+    }
 
-  const { error } = await supabase.from("lobby_chat_messages").insert({
-    user_id: session.user.id,
-    message,
-    // status + room fall back to their 'visible' / 'global' defaults.
-  });
+    const { error } = await supabase.from("lobby_chat_messages").insert({
+      user_id: userId,
+      message,
+      // status + room fall back to their 'visible' / 'global' defaults.
+    });
 
-  if (error) {
+    if (error) {
+      return {
+        ok: false,
+        error: "Could not send your message. Please try again.",
+      };
+    }
+
+    return { ok: true };
+  } catch (error) {
+    console.error("[lobbyChat] send failed", error);
     return {
       ok: false,
       error: "Could not send your message. Please try again.",
     };
   }
-
-  return { ok: true };
 }

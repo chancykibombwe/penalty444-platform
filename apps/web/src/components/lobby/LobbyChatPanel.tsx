@@ -51,16 +51,31 @@ export default function LobbyChatPanel() {
 
   const loadMessages = useCallback(async (showSpinner: boolean) => {
     if (showSpinner) setLoading(true);
-    const result = await fetchLobbyMessages();
-    if (cancelledRef.current) return;
 
-    if (result.ok) {
-      setMessages(result.messages);
-      setLoadError("");
-    } else {
-      setLoadError(result.error);
+    // Beta audit B-4 (#236): `fetchLobbyMessages` now honours its
+    // never-throws contract, but this is defence in depth at the UI
+    // boundary. Previously a rejection skipped `setLoading(false)`
+    // entirely, leaving the panel on "Loading chat…" forever with no error
+    // message and no recovery — the 12s poller just re-entered the same
+    // throwing path. `finally` guarantees the spinner always clears, so
+    // the existing error state and Refresh affordance can be reached.
+    try {
+      const result = await fetchLobbyMessages();
+      if (cancelledRef.current) return;
+
+      if (result.ok) {
+        setMessages(result.messages);
+        setLoadError("");
+      } else {
+        setLoadError(result.error);
+      }
+    } catch (error) {
+      console.error("[LobbyChatPanel] load failed", error);
+      if (cancelledRef.current) return;
+      setLoadError("Could not load chat. Please try again.");
+    } finally {
+      if (!cancelledRef.current) setLoading(false);
     }
-    setLoading(false);
   }, []);
 
   // Initial load + light polling while the tab is visible.
@@ -133,19 +148,29 @@ export default function LobbyChatPanel() {
     setSending(true);
     setSendError("");
 
-    const result = await sendLobbyMessage(draft);
+    // Defence in depth: `sendLobbyMessage` is documented never-throw, but
+    // clear `sending` in `finally` so a future regression cannot freeze
+    // the composer (mirrors the load-path spinner `finally`).
+    try {
+      const result = await sendLobbyMessage(draft);
 
-    if (cancelledRef.current) return;
+      if (cancelledRef.current) return;
 
-    if (result.ok) {
-      setDraft("");
-      lastSentAtRef.current = Date.now();
-      setCooldownRemaining(CHAT_SEND_COOLDOWN_MS);
-      await loadMessages(false);
-    } else {
-      setSendError(result.error);
+      if (result.ok) {
+        setDraft("");
+        lastSentAtRef.current = Date.now();
+        setCooldownRemaining(CHAT_SEND_COOLDOWN_MS);
+        await loadMessages(false);
+      } else {
+        setSendError(result.error);
+      }
+    } catch (error) {
+      console.error("[LobbyChatPanel] send failed", error);
+      if (cancelledRef.current) return;
+      setSendError("Could not send your message. Please try again.");
+    } finally {
+      if (!cancelledRef.current) setSending(false);
     }
-    setSending(false);
   }
 
   const cooldownSeconds = Math.ceil(cooldownRemaining / 1000);
