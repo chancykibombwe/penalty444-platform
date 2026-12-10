@@ -71,6 +71,24 @@ test("rematch window: staked ended rooms stay closed", () => {
   );
 });
 
+test("rematch window: aborted/cancelled rooms stay closed", () => {
+  assert.equal(
+    isFreePlayRematchWindowOpen(
+      makeRoom({ matchEnded: true, matchEndReason: "aborted" })
+    ),
+    false
+  );
+});
+
+test("rematch window: completed free-play rooms stay open", () => {
+  assert.equal(
+    isFreePlayRematchWindowOpen(
+      makeRoom({ matchEnded: true, matchEndReason: "completed" })
+    ),
+    true
+  );
+});
+
 test("no votes yet: snapshot reports 0 of 2", () => {
   assert.deepEqual(buildRematchSnapshot(makeRoom()), {
     rematchVotes: 0,

@@ -1345,6 +1345,7 @@ function endMatch(roomCode: string, room: Room) {
   room.isResolving = false;
 
   room.matchEnded = true;
+  room.matchEndReason = "completed";
   room.rematchVotes = [];
   room.picks = {};
 
@@ -1466,6 +1467,7 @@ async function abortMatchEarly(
   abortedByPlayerId: string
 ) {
   room.matchEnded = true;
+  room.matchEndReason = "aborted";
 
   clearRoomTimer(room);
 
