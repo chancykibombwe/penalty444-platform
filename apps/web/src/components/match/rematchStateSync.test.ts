@@ -48,6 +48,10 @@ const PATTERNS = {
   onStillFinalizing: /socket\.on\("match:rematch:still-finalizing",/,
   offFinalizing: /socket\.off\("match:rematch:finalizing",/,
   offStillFinalizing: /socket\.off\("match:rematch:still-finalizing",/,
+  rejoinDeclaresRematchOpen: /rematchOpen\?:\s*boolean/,
+  rejoinStaysWhenRematchOpen: /if\s*\(\s*data\.rematchOpen\s*\)\s*\{/,
+  rejoinHydratesVotes:
+    /if \(data\.rematchOpen\) \{[\s\S]*?setRematchVotes\(data\.rematchVotes\);/,
 } as const;
 
 // ---------------------------------------------------------------------------
@@ -101,6 +105,18 @@ test("B-2: the pre-existing transient event handler is still wired", () => {
   // The snapshot is additive — it must not have replaced live updates.
   assert.match(panelSource, /socket\.on\("match:rematch:update",/);
   assert.match(panelSource, /socket\.off\("match:rematch:update",/);
+});
+
+test("B-2: ended rejoin stays on results when rematchOpen", () => {
+  // Without this, match:rejoinState_ended redirects to /lobby and the
+  // rematch snapshot never helps a refresh/reconnect on results.
+  assert.match(panelSource, PATTERNS.rejoinDeclaresRematchOpen);
+  assert.match(
+    panelSource,
+    PATTERNS.rejoinStaysWhenRematchOpen,
+    "onMatchRejoinState must keep the results screen when rematchOpen"
+  );
+  assert.match(panelSource, PATTERNS.rejoinHydratesVotes);
 });
 
 // ---------------------------------------------------------------------------
@@ -181,6 +197,11 @@ test("meta: every guard pattern fails on source with its target removed", () => 
     onStillFinalizing: /socket\.on\("match:rematch:still-finalizing", [^)]*\);/g,
     offFinalizing: /socket\.off\("match:rematch:finalizing", [^)]*\);/g,
     offStillFinalizing: /socket\.off\("match:rematch:still-finalizing", [^)]*\);/g,
+    rejoinDeclaresRematchOpen: /rematchOpen\?: boolean;/g,
+    rejoinStaysWhenRematchOpen: /if \(data\.rematchOpen\) \{/g,
+    // Unique to the rematchOpen rejoin path (onMatchUpdate has no rematchOpen).
+    rejoinHydratesVotes:
+      /if \(data\.rematchOpen\) \{[\s\S]*?setRematchVotes\(data\.rematchVotes\);/g,
   };
 
   for (const key of Object.keys(PATTERNS) as (keyof typeof PATTERNS)[]) {

@@ -45,6 +45,30 @@ export type RematchSnapshot = {
 /** Only the fields this derivation reads, so tests can pass a fixture. */
 type RematchSource = Pick<Room, "rematchVotes" | "players">;
 
+/** Fields that decide whether an ended free-play room still accepts rematch rejoin. */
+type RematchWindowSource = Pick<Room, "matchEnded" | "stakeAmount" | "matchType">;
+
+/**
+ * True when an ended room should still let an existing player rejoin the
+ * results/rematch UI (beta audit B-2, #234).
+ *
+ * Mirrors the rematch vote guards in `socket/rematch.ts`: tournament and
+ * staked rooms reject rematch. Without this gate, `room:join` for an ended
+ * match returns a terminal `match:rejoinState` and never emits
+ * `match:update`, so the rematch snapshot added to `emitMatchState` never
+ * reaches a refreshing or reconnecting player on the results screen.
+ */
+export function isFreePlayRematchWindowOpen(
+  room: RematchWindowSource
+): boolean {
+  if (!room.matchEnded) return false;
+  if (room.matchType === "tournament") return false;
+  if (typeof room.stakeAmount === "number" && room.stakeAmount > 0) {
+    return false;
+  }
+  return true;
+}
+
 /**
  * Derive the rematch vote snapshot for a room.
  *

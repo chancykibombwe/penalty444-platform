@@ -142,6 +142,17 @@ type MatchRejoinStatePayload = {
   matchInstance?: number;
   matchEnded?: boolean;
   isResolving?: boolean;
+  /**
+   * Free-play rematch window still open (B-2, #234). When true with
+   * `matchEnded`, stay on the results screen and hydrate rematch votes
+   * instead of redirecting to lobby.
+   */
+  rematchOpen?: boolean;
+  rematchVotes?: number;
+  rematchRequired?: number;
+  rematchVoterIds?: string[];
+  /** True when both accepted and finalization is still deferred. */
+  rematchFinalizing?: boolean;
   disconnectGrace?: {
     active: boolean;
     disconnectedPlayerId?: string;
@@ -1449,15 +1460,15 @@ export default function MatchRoomPanel({ roomCode }: { roomCode: string }) {
           // UPGRADE ONLY — deliberately never sets this back to false.
           // A snapshot can predate the server recording a vote this
           // player just cast: the click handler sets `rematchRequested`
-          // true optimistically, and if the opponent reconnects in that
-          // window its `room:join` broadcasts a `match:update` carrying
-          // zero votes. Downgrading here would clear the optimistic
-          // request with nothing to restore it, because `onRematchUpdate`
-          // only ever sets this flag false (when votes === 0) and never
-          // back to true — leaving votes=1 with requested=false, which
-          // suppresses "Waiting for opponent..." and instead shows this
-          // player the "opponent wants a rematch" prompt for their own
-          // request.
+          // true optimistically, and a concurrent `match:update` (for
+          // example from the disconnect handler while the opponent's
+          // socket blips) can still carry zero votes. Downgrading here
+          // would clear the optimistic request with nothing to restore
+          // it, because `onRematchUpdate` only ever sets this flag false
+          // (when votes === 0) and never back to true — leaving votes=1
+          // with requested=false, which suppresses "Waiting for
+          // opponent..." and instead shows this player the "opponent
+          // wants a rematch" prompt for their own request.
           //
           // The downgrade is owned by `onRematchUpdate` (votes === 0) and
           // by the two rematch reset blocks.
@@ -2237,6 +2248,44 @@ export default function MatchRoomPanel({ roomCode }: { roomCode: string }) {
       }
 
       if (data.matchEnded) {
+        // Free-play rematch window (B-2, #234): stay on results and
+        // rehydrate votes. `match:update` from the same rejoin also
+        // carries scores + rematch snapshot; this path must not redirect
+        // to lobby or the snapshot never helps.
+        if (data.rematchOpen) {
+          setIsStaging(false);
+          setStagingStartsAt(null);
+          setWaitingForReturnDeadline(null);
+          setAbsentOpponentName(null);
+          setReturnSecondsRemaining(null);
+          setCancelledMessage(null);
+          setMatchEnded(true);
+          setStatus("Match finished");
+          if (typeof data.matchInstance === "number") {
+            liveMatchInstanceRef.current = data.matchInstance;
+          }
+          if (data.rematchVotes !== undefined) {
+            setRematchVotes(data.rematchVotes);
+            if (data.rematchRequired !== undefined) {
+              setRematchRequired(data.rematchRequired);
+            }
+            const voterIds = data.rematchVoterIds;
+            if (voterIds && identity?.playerId) {
+              // Upgrade-only — same rule as onMatchUpdate hydration.
+              if (voterIds.includes(identity.playerId)) {
+                setRematchRequested(true);
+              }
+            }
+            if (data.rematchVotes > 0) {
+              setRematchDeclinedBy(null);
+            }
+          }
+          if (data.rematchFinalizing) {
+            setRematchFinalizing("waiting");
+          }
+          return;
+        }
+
         console.info("[ActiveMatch] cleared_terminal", { reason: "match:rejoinState_ended" });
         clearActiveMatch();
         // Tear down any pre-start overlay, then show the cancelled message
