@@ -11,6 +11,10 @@ import {
 import { rooms } from "../state/stores";
 import type { MatchType, Room, RoomPlayer } from "../types/room";
 import { diagLog } from "../diagnostics/log";
+import {
+  buildRematchSnapshot,
+  isFreePlayRematchWindowOpen,
+} from "../room/rematchSnapshot";
 
 type CreateRoomWithPlayersFn = (
   players: RoomPlayer[],
@@ -346,18 +350,57 @@ export function registerRoomSocketHandlers(socket: Socket) {
         existingPlayer.username = playerName;
 
         // Terminal room guard: if the match ended between this player's
-        // disconnect and their reconnect, send the authoritative ended state
-        // immediately. Do NOT socket.join, setPlayerActiveRoom, or emit
-        // room:joined — any of those would re-track the stale room and cause
-        // the client to show "Waiting for opponent" or re-save the active match.
+        // disconnect and their reconnect, the default is to send a closed
+        // ended state and return WITHOUT socket.join / setPlayerActiveRoom /
+        // room:joined — those would re-track a stale room as live.
+        //
+        // Free-play rematch exception (beta audit B-2, #234): while the
+        // rematch window is still open, the player MUST rejoin the room
+        // channel and receive `match:update` (including rematchVotes).
+        // Otherwise a refresh or mobile reconnect on the results screen
+        // resets votes to zero and never learns the opponent is waiting.
         if (room.matchEnded) {
+          if (!isFreePlayRematchWindowOpen(room)) {
+            console.log(
+              `[RoomJoin] rejected_terminal roomCode=${code} playerId=${playerId} ` +
+                `reason=already_ended matchEnded=${room.matchEnded}`
+            );
+            socket.emit("match:rejoinState", {
+              roomCode: code,
+              matchEnded: true,
+              rematchOpen: false,
+              myRole: room.roles[playerId] ?? null,
+              myPick: null,
+              opponentHasLocked: false,
+              round: room.round,
+              phase: room.phase,
+              suddenDeathRound: room.suddenDeathRound,
+              matchInstance: room.matchInstance ?? 1,
+              isResolving: false,
+              disconnectGrace: { active: false as const },
+            });
+            return;
+          }
+
+          const rematchSnapshot = buildRematchSnapshot(room);
+          deps.setPlayerActiveRoom(playerId, code);
+          socket.join(code);
+          socket.emit("room:joined", { roomCode: code });
+          deps.emitRoomUpdate(code, room);
+          deps.emitMatchState(code, room);
+          deps.emitRoomUpdateToSocket(socket, code, room);
+
           console.log(
-            `[RoomJoin] rejected_terminal roomCode=${code} playerId=${playerId} ` +
-              `reason=already_ended matchEnded=${room.matchEnded}`
+            `[RoomJoin] rematch_window_rejoin roomCode=${code} playerId=${playerId} ` +
+              `votes=${rematchSnapshot.rematchVotes}/${rematchSnapshot.rematchRequired} ` +
+              `pendingRematchReset=${Boolean(room.pendingRematchReset)} ` +
+              `matchInstance=${room.matchInstance ?? 1}`
           );
+
           socket.emit("match:rejoinState", {
             roomCode: code,
             matchEnded: true,
+            rematchOpen: true,
             myRole: room.roles[playerId] ?? null,
             myPick: null,
             opponentHasLocked: false,
@@ -367,6 +410,8 @@ export function registerRoomSocketHandlers(socket: Socket) {
             matchInstance: room.matchInstance ?? 1,
             isResolving: false,
             disconnectGrace: { active: false as const },
+            ...rematchSnapshot,
+            rematchFinalizing: Boolean(room.pendingRematchReset),
           });
           return;
         }
