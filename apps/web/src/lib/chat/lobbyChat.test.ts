@@ -27,11 +27,12 @@
  * Two layers of coverage:
  *
  *   1. Real unit tests of `readSessionUserId`, the pure helper that now
- *      reads the session defensively — including the exact null-`data`
- *      shape that used to throw.
+ *      reads the session defensively (including a null-`data` shape that
+ *      is defensive, not an observed auth-js path).
  *   2. Static guards that the throw-containment wiring is present in both
  *      the lib and the panel, with a vacuity meta-test proving each guard
- *      can actually fail.
+ *      can actually fail. These pin wiring; they do not simulate a
+ *      rejecting Supabase client.
  */
 
 import assert from "node:assert/strict";
@@ -42,7 +43,7 @@ import test from "node:test";
 import { readSessionUserId } from "./lobbyChat";
 
 // ---------------------------------------------------------------------------
-// readSessionUserId — the shape that used to throw
+// readSessionUserId — defensive shape coverage
 // ---------------------------------------------------------------------------
 
 test("reads the user id from a normal signed-in session", () => {
@@ -145,7 +146,7 @@ test("neither lib function destructures the session result inline again", () => 
   assert.doesNotMatch(
     libCode,
     /data:\s*\{\s*session\s*\}/,
-    "inline `data: { session }` destructuring throws when data is null — " +
+    "inline `data: { session }` destructuring is banned — " +
       "use readSessionUserId instead"
   );
 });
@@ -198,6 +199,15 @@ test("the panel clears its loading state in a finally", () => {
     /finally\s*\{[^}]*setLoading\(false\)/,
     "without setLoading(false) in a finally, a rejection leaves the panel " +
       "stuck on its spinner forever"
+  );
+});
+
+test("the panel clears its sending state in a finally", () => {
+  assert.match(
+    panelCode,
+    /finally\s*\{[^}]*setSending\(false\)/,
+    "without setSending(false) in a finally, a send rejection can freeze " +
+      "the composer"
   );
 });
 

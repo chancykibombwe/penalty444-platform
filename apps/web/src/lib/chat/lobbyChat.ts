@@ -105,12 +105,11 @@ function resolveDisplayName(
  */
 export async function fetchLobbyMessages(): Promise<FetchLobbyMessagesResult> {
   // Beta audit B-4 (#236): this function documents "never throws", but had
-  // no try/catch. Three awaits below can reject on a genuine network, DNS
-  // or CORS failure (as opposed to an HTTP error, which resolves with
-  // `{ error }`), and the old inline destructure of `getSession()` threw
-  // outright when `data` was null. The chat panel had no try/catch either,
-  // so any of those left it stuck on "Loading chat…" with no error shown
-  // and no recovery — the 12s poller just re-entered the same throw.
+  // no try/catch. Awaits below can reject on network/DNS/CORS failure or on
+  // a `getSession()` rejection (e.g. lock-acquire timeout — see
+  // `readSessionUserId`). The chat panel also lacked a try/catch, so any
+  // of those left it stuck on "Loading chat…" with no error shown and no
+  // recovery — the 12s poller just re-entered the same throw.
   //
   // The contract is now actually enforced here, at the boundary.
   try {
@@ -195,9 +194,9 @@ export async function sendLobbyMessage(
 
   // Beta audit B-4 (#236): same unguarded-throw problem as
   // `fetchLobbyMessages` — the documented "never throws" contract was not
-  // enforced, and the old inline destructure of `getSession()` threw when
-  // `data` was null. A throw here would escape the panel's send handler
-  // and could leave the composer stuck in its sending state.
+  // enforced. A rejection from `getSession()` or the insert await would
+  // escape the panel's send handler and could leave the composer stuck
+  // in its sending state.
   try {
     const userId = readSessionUserId(await supabase.auth.getSession());
 

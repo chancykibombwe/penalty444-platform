@@ -23,7 +23,7 @@ authorized activation. Companion evidence: `docs/beta-release-backlog.md`.
 | Chess444 | Required game | Not shipped as playable product in this RC |
 | Draught444 | Required game | Not shipped as playable product in this RC |
 | Real-money wallet | Required economy | Present in codebase; **must stay off** until authorized |
-| Mobile money | Required payments | Present/adjacent; **must stay off** until authorized |
+| Mobile money | Required payments | Code/docs exist under economy/payments paths; **flags stay off** until authorized |
 | Arena Chat | Required social surface | Client resilience in #242; **Staging DB table may be missing** (see §7) |
 | Admin | Required ops / moderation | Routes exist; depends on Chat/feedback tables + service role |
 
@@ -70,8 +70,11 @@ Local gates expected at #242 tip (after Staging merge):
 | `npx tsc --noEmit` (web) + realtime `tsc` | clean |
 | GitHub Actions Web + Realtime jobs on PR head | SUCCESS |
 
-**Important:** passing lobbyChat unit tests proves **error containment**, not that
-Staging Chat works end-to-end against a live `lobby_chat_messages` table (§7).
+**Important:** lobbyChat tests are mostly static wiring guards plus
+`readSessionUserId` unit checks — they pin that try/catch / `finally` exist.
+They do **not** simulate a rejecting Supabase client, and they are **not**
+proof that Staging Chat works end-to-end against a live
+`lobby_chat_messages` table (§7).
 
 ---
 
